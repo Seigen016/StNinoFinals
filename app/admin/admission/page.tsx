@@ -30,6 +30,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
+import { normalizeGradeLevel } from '@/lib/grade-levels';
 
 type Admission = Database['public']['Tables']['admissions']['Row'];
 type FlatAdmission = Admission & { normalizedStatus: string };
@@ -42,9 +43,9 @@ const STATUS_CONFIG: Record<string, { label: string; dot: string }> = {
 
 const ENROLLMENT_TYPE_LABELS: Record<string, string> = {
   new: 'New Student',
-  returning: 'Returning Student',
+  returning: 'Continuing Student',
   transferee: 'Transferee',
-  returnee: 'Returnee',
+  returnee: 'Returnee / Balik-Aral',
   repeater: 'Repeater',
 };
 
@@ -480,9 +481,7 @@ const AdmissionPage = () => {
               selectedAdmission.last_name,
               selectedAdmission.suffix || '',
             ].filter(Boolean).join(' ');
-            const gradeLabel = (selectedAdmission.intended_grade_level || '')
-              .replace(/^grade(\d+)$/i, 'Grade $1')
-              .replace(/^kindergarten$/i, 'Kindergarten');
+            const gradeLabel = normalizeGradeLevel(selectedAdmission.intended_grade_level) ?? '';
             const statusBadge: Record<string, string> = {
               pending:  'bg-amber-50 text-amber-700 ring-1 ring-amber-200',
               approved: 'bg-green-50 text-green-700 ring-1 ring-green-200',
@@ -514,6 +513,7 @@ const AdmissionPage = () => {
                     { label: 'Applicant Email', value: selectedAdmission.email_address, href: `mailto:${selectedAdmission.email_address}` },
                     { label: "Guardian's Phone", value: selectedAdmission.guardian_phone || selectedAdmission.phone_number, href: `tel:${selectedAdmission.guardian_phone || selectedAdmission.phone_number}` },
                     selectedAdmission.date_of_birth ? { label: 'Date of Birth', value: formatDate(selectedAdmission.date_of_birth) } : null,
+                    (selectedAdmission as any).gender ? { label: 'Sex', value: (selectedAdmission as any).gender } : null,
                     (selectedAdmission as any).lrn ? { label: 'LRN', value: (selectedAdmission as any).lrn } : null,
                     ...((selectedAdmission as any).current_address
                       ? [

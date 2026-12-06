@@ -1,9 +1,11 @@
+import { normalizeGender } from '@/lib/gender';
+import { NAME_FIELDS, nameCaseFields } from '@/lib/person';
 import { getSupabaseAdmin } from '@/lib/supabaseAdmin';
 import { NextResponse } from 'next/server';
 
 export async function POST(request: Request) {
   try {
-    const body = await request.json();
+    const body = nameCaseFields(await request.json(), NAME_FIELDS);
     const { studentId, ...fields } = body;
 
     if (!studentId) {
@@ -11,6 +13,10 @@ export async function POST(request: Request) {
         { success: false, error: 'Student ID is required' },
         { status: 400 }
       );
+    }
+
+    if (fields.gender !== undefined && !normalizeGender(fields.gender)) {
+      return NextResponse.json({ success: false, error: 'Please select a gender.' }, { status: 400 });
     }
 
     const admin = getSupabaseAdmin();
@@ -26,6 +32,7 @@ export async function POST(request: Request) {
     if (fields.current_address !== undefined) updateData.current_address = fields.current_address || null;
     if (fields.guardian_phone !== undefined) updateData.guardian_phone = fields.guardian_phone || null;
     if (fields.date_of_birth !== undefined) updateData.date_of_birth = fields.date_of_birth || null;
+    if (fields.gender !== undefined) updateData.gender = normalizeGender(fields.gender);
     // profile_picture is the client-side key; the DB column is photo_url
     if (fields.profile_picture !== undefined) updateData.photo_url = fields.profile_picture || null;
 

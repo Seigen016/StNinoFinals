@@ -318,6 +318,24 @@ function infoBox(
 /**
  * Single key-value row inside an infoBox.
  */
+/** Numbered step inside an infoBox (for "what to do next" instructions). */
+function stepRow(n: number, text: string): string {
+  return `<tr>
+    <td style="padding:6px 12px 6px 0;color:#6e1a1f;font-family:Arial,sans-serif;
+               font-size:13px;font-weight:700;vertical-align:top;width:22px;">${n}.</td>
+    <td style="padding:6px 0;color:#1a1a1e;font-family:Arial,sans-serif;
+               font-size:13px;vertical-align:top;line-height:1.6;">${text}</td>
+  </tr>`;
+}
+
+/** After an admission is approved: how the family actually gets the child enrolled. */
+const ADMISSION_NEXT_STEPS = [
+  'Click <strong>Access Student Portal</strong> below and sign in with the email address and temporary password above.',
+  'Set a new password when the portal asks you to.',
+  'Open the <strong>Enrollment</strong> tab and submit the enrollment form for the school year.',
+  'Wait for the school to review it. Check the <strong>Enrollment</strong> tab for its status; once it is approved, the section and subjects appear in the portal.',
+];
+
 function infoRow(label: string, value: string): string {
   return `<tr>
     <td style="padding:6px 16px 6px 0;color:#8a8a9e;
@@ -564,14 +582,19 @@ export class EmailService {
 
   // ── Admission Approved ───────────────────────────────────────────────────────
 
+  /** override: the application was previously rejected and the decision was reversed. */
   static async sendAdmissionApproval(
-    data: AdmissionApprovalData
+    data: AdmissionApprovalData,
+    override = false
   ): Promise<void> {
+    const opening = override
+      ? `After reconsideration, we are pleased to inform you that <strong>${data.studentFirstName} ${data.studentLastName}</strong> is now qualified to enroll at Sto. Niño de Praga Academy. We sincerely apologize for any inconvenience the earlier decision may have caused.`
+      : `We are pleased to inform you that the admission application for <strong>${data.studentFirstName} ${data.studentLastName}</strong> has been reviewed and approved by the Admissions Committee of Sto. Niño de Praga Academy.`;
     const html = emailShell(`
-      ${sectionTitle('Admission Application — Decision')}
+      ${sectionTitle(override ? 'Admission Application — Updated Decision' : 'Admission Application — Decision')}
       ${statusBadge('Application Approved', 'success')}
       ${salutation(data.parentName)}
-      ${para(`We are pleased to inform you that the admission application for <strong>${data.studentFirstName} ${data.studentLastName}</strong> has been reviewed and approved by the Admissions Committee of Sto. Niño de Praga Academy.`)}
+      ${para(opening)}
       ${para('A student portal account has been created. Please find the access credentials below:')}
       ${infoBox(
         'Student Portal Access',
@@ -587,16 +610,17 @@ export class EmailService {
           infoRow('Grade Level', data.gradeLevel)
       )}
       ${warningBox('Please change the temporary password immediately upon first login to protect the security of the account.')}
+      ${infoBox('What to do next', ADMISSION_NEXT_STEPS.map((t, i) => stepRow(i + 1, t)).join(''))}
       ${actionBtn(data.loginUrl, 'Access Student Portal')}
       ${para('We look forward to welcoming your child into our school community. Should you have any questions, please contact the admissions office at your earliest convenience.')}
       ${closing('The Admissions Office')}
     `);
 
-    const text = `Admission Approved\n\nDear ${data.parentName},\n\nThe admission application for ${data.studentFirstName} ${data.studentLastName} has been approved.\n\nStudent Portal Access:\nEmail: ${data.email}\nTemporary Password: ${data.password}\nGrade Level: ${data.gradeLevel}\n\nPlease change the password after first login.\nLogin: ${data.loginUrl}\n\nRespectfully yours,\nThe Admissions Office\nSto. Niño de Praga Academy`;
+    const text = `Admission Approved\n\nDear ${data.parentName},\n\n${override ? `After reconsideration, ${data.studentFirstName} ${data.studentLastName} is now qualified to enroll. We sincerely apologize for any inconvenience the earlier decision may have caused.` : `The admission application for ${data.studentFirstName} ${data.studentLastName} has been approved.`}\n\nStudent Portal Access:\nEmail: ${data.email}\nTemporary Password: ${data.password}\nGrade Level: ${data.gradeLevel}\n\nWhat to do next:\n${ADMISSION_NEXT_STEPS.map((t, i) => `${i + 1}. ${t.replace(/<[^>]+>/g, '')}`).join('\n')}\n\nLogin: ${data.loginUrl}\n\nRespectfully yours,\nThe Admissions Office\nSto. Niño de Praga Academy`;
 
     await this.sendEmail({
       to: data.email,
-      subject: 'Sto. Niño de Praga Academy — Admission Application Approved',
+      subject: `Sto. Niño de Praga Academy — Admission Application Approved${override ? ' (Updated Decision)' : ''}`,
       text,
       html,
     });
@@ -604,15 +628,19 @@ export class EmailService {
 
   // ── Admission Rejected ───────────────────────────────────────────────────────
 
+  /** override: the application was previously approved and the decision was reversed. */
   static async sendAdmissionRejection(
-    data: AdmissionRejectionData
+    data: AdmissionRejectionData,
+    override = false
   ): Promise<void> {
     const html = emailShell(`
-      ${sectionTitle('Admission Application — Decision')}
+      ${sectionTitle(override ? 'Admission Application — Updated Decision' : 'Admission Application — Decision')}
       ${statusBadge('Application Not Approved', 'danger')}
       ${salutation(data.parentName)}
       ${para(`Thank you for your interest in enrolling <strong>${data.studentFirstName} ${data.studentLastName}</strong> at Sto. Niño de Praga Academy. We sincerely appreciate the time and effort invested in the application process.`)}
-      ${para('After thorough review by the Admissions Committee, we regret to inform you that the application has not been approved at this time.')}
+      ${para(override
+        ? 'After further review, we regret to inform you that the previously approved application has been reconsidered and is not approved at this time. The student portal account created for this application has been deactivated. We sincerely apologize for any inconvenience this may cause.'
+        : 'After thorough review by the Admissions Committee, we regret to inform you that the application has not been approved at this time.')}
       ${
         data.reason
           ? infoBox(
@@ -626,11 +654,11 @@ export class EmailService {
       ${closing('The Admissions Office')}
     `);
 
-    const text = `Admission Application Update\n\nDear ${data.parentName},\n\nThe admission application for ${data.studentFirstName} ${data.studentLastName} was not approved at this time.\n\n${data.reason ? `Basis for Decision: ${data.reason}\n\n` : ''}Please contact our admissions office if you have questions.\n\nRespectfully yours,\nThe Admissions Office\nSto. Niño de Praga Academy`;
+    const text = `Admission Application Update\n\nDear ${data.parentName},\n\n${override ? `After further review, the previously approved application for ${data.studentFirstName} ${data.studentLastName} has been reconsidered and is not approved at this time. The student portal account has been deactivated. We sincerely apologize for any inconvenience.` : `The admission application for ${data.studentFirstName} ${data.studentLastName} was not approved at this time.`}\n\n${data.reason ? `Basis for Decision: ${data.reason}\n\n` : ''}Please contact our admissions office if you have questions.\n\nRespectfully yours,\nThe Admissions Office\nSto. Niño de Praga Academy`;
 
     await this.sendEmail({
       to: data.email,
-      subject: 'Sto. Niño de Praga Academy — Admission Application Update',
+      subject: `Sto. Niño de Praga Academy — Admission Application Update${override ? ' (Updated Decision)' : ''}`,
       text,
       html,
     });

@@ -40,7 +40,9 @@ export async function GET(request: Request) {
         const dt = new Date(record.scan_time!)
         return {
           date: record.scan_time,
-          status: record.status || 'present',
+          scan_time: record.scan_time,
+          // Stored as 'Present' by the RFID scan API; the guardian page compares lowercase
+          status: (record.status || 'present').toLowerCase(),
           time: dt.toLocaleTimeString('en-PH', { hour: '2-digit', minute: '2-digit' }),
           scan_type: record.scan_type || 'timein',
         }

@@ -28,6 +28,19 @@ export function getTodayISO(now: Date = new Date()): string {
 }
 
 /**
+ * Start and end of the school's calendar day (Asia/Manila, UTC+8 all year) as ISO instants,
+ * for "today's scans" queries. Server-local midnight is wrong on Vercel (UTC): there the day
+ * would start at 8:00 AM Manila, splitting a 7:30 AM time-in and a 4 PM time-out into two days.
+ */
+export function manilaDayRange(now: Date = new Date()): { start: string; end: string } {
+  const day = getTodayISO(now);
+  return {
+    start: new Date(`${day}T00:00:00.000+08:00`).toISOString(),
+    end: new Date(`${day}T23:59:59.999+08:00`).toISOString(),
+  };
+}
+
+/**
  * Pure date-range status for one period. Returns null when the period has no
  * dates configured (admin hasn't filled them in yet) — callers fall back to
  * the manually-toggled `is_active` flag in that case.

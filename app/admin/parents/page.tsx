@@ -1,7 +1,10 @@
 'use client';
 
 import { GenderCell } from '@/components/admin/gender-cell';
+import { GenderSelect } from '@/components/gender-select';
 import { AddressData, AddressSelector } from '@/components/ui/address-selector';
+import { composeTreceAddress } from '@/lib/address';
+import { isValidPhPhone } from '@/lib/person';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Pagination } from '@/components/ui/data-table/Pagination';
@@ -74,6 +77,9 @@ interface Student {
   grade_level: string;
 }
 
+// Editing: streetDetails starts as the full saved address, used as-is unless a barangay is picked.
+const composeAddress = (a: AddressData) => composeTreceAddress(a, a.streetDetails);
+
 export default function ParentManagementPage() {
   const { admin, loading: authLoading } = useAuth();
   const { refreshKey } = useRefresh();
@@ -103,6 +109,7 @@ export default function ParentManagementPage() {
     suffix: '',
     email: '',
     phone_number: '',
+    gender: '',
     address: initialAddress,
   });
   const [editParent, setEditParent] = useState({
@@ -113,6 +120,7 @@ export default function ParentManagementPage() {
     suffix: '',
     email: '',
     phone_number: '',
+    gender: '',
     address: initialAddress,
   });
   const [linkData, setLinkData] = useState({
@@ -180,6 +188,9 @@ export default function ParentManagementPage() {
     if (!newParent.first_name.trim()) missing.push('First Name');
     if (!newParent.last_name.trim()) missing.push('Last Name');
     if (!newParent.email.trim()) missing.push('Email');
+    if (!isValidPhPhone(newParent.phone_number)) missing.push('Phone Number');
+    if (!newParent.gender) missing.push('Gender');
+    if (!newParent.address.barangay || !newParent.address.streetDetails.trim()) missing.push('Address');
     if (missing.length) {
       setAddError(`Required: ${missing.join(', ')}`);
       return;
@@ -190,7 +201,7 @@ export default function ParentManagementPage() {
     try {
       const tempPassword = `SN${Math.random().toString(36).slice(-6)}`;
 
-      const addressString = `${newParent.address.streetDetails}${newParent.address.barangayName ? ', ' + newParent.address.barangayName : ''}, Trece Martires City, Cavite`;
+      const addressString = composeAddress(newParent.address);
 
       const response = await fetch('/api/admin/parents', {
         method: 'POST',
@@ -214,6 +225,7 @@ export default function ParentManagementPage() {
         suffix: '',
         email: '',
         phone_number: '',
+        gender: '',
         address: initialAddress,
       });
       setShowAddDialog(false);
@@ -235,6 +247,9 @@ export default function ParentManagementPage() {
     if (!editParent.first_name.trim()) missing.push('First Name');
     if (!editParent.last_name.trim()) missing.push('Last Name');
     if (!editParent.email.trim()) missing.push('Email');
+    if (!isValidPhPhone(editParent.phone_number)) missing.push('Phone Number');
+    if (!editParent.gender) missing.push('Gender');
+    if (!composeAddress(editParent.address)) missing.push('Address');
     if (missing.length) {
       setEditError(`Required: ${missing.join(', ')}`);
       return;
@@ -243,7 +258,7 @@ export default function ParentManagementPage() {
     setEditError('');
 
     try {
-      const addressString = `${editParent.address.streetDetails}${editParent.address.barangayName ? ', ' + editParent.address.barangayName : ''}, Trece Martires City, Cavite`;
+      const addressString = composeAddress(editParent.address);
 
       const response = await fetch(`/api/admin/parents/${editParent.id}`, {
         method: 'PUT',
@@ -373,6 +388,7 @@ export default function ParentManagementPage() {
       suffix: parent.suffix || '',
       email: parent.email,
       phone_number: parent.phone_number || '',
+      gender: parent.gender || '',
       address: {
         barangay: '',
         barangayName: '',
@@ -513,6 +529,10 @@ export default function ParentManagementPage() {
                       />
                     </div>
                     <div>
+                      <Label required>Gender</Label>
+                      <GenderSelect value={newParent.gender} onChange={(gender) => setNewParent({ ...newParent, gender })} />
+                    </div>
+                    <div>
                       <Label required>Email</Label>
                       <Input
                         type="email"
@@ -550,7 +570,7 @@ export default function ParentManagementPage() {
                       </div>
                     </div>
                     <div className="col-span-2">
-                      <Label>Address</Label>
+                      <Label required>Address</Label>
                       <AddressSelector
                         value={newParent.address}
                         onChange={(addr) =>
@@ -648,6 +668,10 @@ export default function ParentManagementPage() {
                 />
               </div>
               <div>
+                <Label required>Gender</Label>
+                <GenderSelect value={editParent.gender} onChange={(gender) => setEditParent({ ...editParent, gender })} />
+              </div>
+              <div>
                 <Label required>Email</Label>
                 <Input
                   type="email"
@@ -660,7 +684,7 @@ export default function ParentManagementPage() {
                 />
               </div>
               <div>
-                <Label>Phone Number</Label>
+                <Label required>Phone Number</Label>
                 <div className="flex">
                   <span className="inline-flex items-center px-3 rounded-l-md border border-r-0 border-input bg-muted text-sm text-muted-foreground select-none">
                     +63
@@ -684,11 +708,18 @@ export default function ParentManagementPage() {
                 </div>
               </div>
               <div className="col-span-2">
-                <Label>Address</Label>
+                <Label required>Address</Label>
                 <AddressSelector
                   value={editParent.address}
                   onChange={(addr) =>
-                    setEditParent({ ...editParent, address: addr })
+                    setEditParent({
+                      ...editParent,
+                      // First barangay pick replaces the saved full address with street-only entry
+                      address:
+                        addr.barangay && !editParent.address.barangay
+                          ? { ...addr, streetDetails: '' }
+                          : addr,
+                    })
                   }
                 />
               </div>

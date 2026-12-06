@@ -1,10 +1,14 @@
+import { getActivePeriod } from '@/lib/academic-period';
+import { getActiveSchoolYear } from '@/lib/school-year';
+import { capacityError, countSectionStudents, newSectionCapacityError } from '@/lib/sections';
 import { getSupabaseAdmin } from '@/lib/supabaseAdmin';
 import { NextRequest, NextResponse } from 'next/server';
 
 export async function GET(request: NextRequest) {
   const { searchParams } = new URL(request.url);
   const gradeLevel = searchParams.get('gradeLevel');
-  const schoolYear = searchParams.get('schoolYear');
+  let schoolYear = searchParams.get('schoolYear');
+  if (schoolYear === 'active') schoolYear = (await getActivePeriod())?.schoolYear ?? getActiveSchoolYear();
   const archived = searchParams.get('archived') === 'true';
 
   const supabase = getSupabaseAdmin();
@@ -73,6 +77,8 @@ export async function POST(request: NextRequest) {
   try {
     const body = await request.json();
     const { name, gradeLevel, strand, schoolYear, maxCapacity = 45 } = body;
+    const capacityProblem = newSectionCapacityError(String(maxCapacity ?? ''));
+    if (capacityProblem) return NextResponse.json({ success: false, error: capacityProblem }, { status: 400 });
 
     if (!name || !gradeLevel || !schoolYear) {
       return NextResponse.json(
@@ -111,11 +117,23 @@ export async function POST(request: NextRequest) {
   }
 }
 
-// PATCH - Archive or restore a section (does not touch enrollment/classes)
+// PATCH - Archive/restore a section ({ id, is_active }) or change its capacity ({ id, max_capacity })
 export async function PATCH(request: NextRequest) {
   try {
     const body = await request.json();
-    const { id, is_active } = body;
+    const { id, is_active, max_capacity } = body;
+    const supabase = getSupabaseAdmin();
+
+    if (id && max_capacity !== undefined) {
+      const { data: sec } = await supabase.from('sections').select('name, grade_level').eq('id', id).maybeSingle();
+      if (!sec) return NextResponse.json({ success: false, error: 'Section not found.' }, { status: 404 });
+      const capacity = Number(max_capacity);
+      const problem = capacityError(capacity, await countSectionStudents(supabase, sec.name, sec.grade_level));
+      if (problem) return NextResponse.json({ success: false, error: problem }, { status: 400 });
+      const { data, error } = await supabase.from('sections').update({ max_capacity: capacity }).eq('id', id).select().single();
+      if (error) return NextResponse.json({ success: false, error: 'We could not save the new capacity. Please try again.' }, { status: 500 });
+      return NextResponse.json({ success: true, section: data });
+    }
 
     if (!id || typeof is_active !== 'boolean') {
       return NextResponse.json(
@@ -124,7 +142,6 @@ export async function PATCH(request: NextRequest) {
       );
     }
 
-    const supabase = getSupabaseAdmin();
     const { data, error } = await supabase
       .from('sections')
       .update({ is_active })

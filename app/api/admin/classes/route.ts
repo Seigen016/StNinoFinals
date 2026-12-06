@@ -1,4 +1,5 @@
-import { parseScheduleTime, timesOverlap } from '@/lib/rooms';
+import { subjectSaveError } from '@/lib/error-message';
+import { DAY_LABELS, findScheduleClash, parseScheduleSlots, parseScheduleTime, slotTimeError, timesOverlap } from '@/lib/rooms';
 import { normalizeSchoolYear } from '@/lib/school-year';
 import { getSupabaseAdmin } from '@/lib/supabaseAdmin';
 import { NextRequest, NextResponse } from 'next/server';
@@ -125,6 +126,14 @@ export async function GET(request: NextRequest) {
   }
 }
 
+function scheduleTimeError(schedule: string | null | undefined): string | null {
+  for (const slot of parseScheduleSlots(schedule)) {
+    const err = slotTimeError(slot);
+    if (err) return `${DAY_LABELS[slot.day] ?? slot.day}: ${err}`;
+  }
+  return null;
+}
+
 function getSlotsFromSchedule(schedule: string): { day: string; start: number; end: number }[] {
   try {
     const parsed = JSON.parse(schedule);
@@ -177,6 +186,23 @@ async function checkRoomConflict(
     }
   }
   return null;
+}
+
+/** Teacher already teaching at one of these times (same school year)? */
+async function checkTeacherConflict(
+  admin: ReturnType<typeof getSupabaseAdmin>,
+  teacherId: string | null | undefined,
+  schedule: string | null | undefined,
+  schoolYear: string,
+  excludeId?: string
+): Promise<string | null> {
+  if (!teacherId || !schedule) return null;
+  const { data } = await admin
+    .from('classes')
+    .select('id, class_name, room, teacher_id, school_year, schedule')
+    .eq('teacher_id', teacherId)
+    .eq('is_active', true);
+  return findScheduleClash(parseScheduleSlots(schedule), (data ?? []) as any, { teacherId, schoolYear, excludeId });
 }
 
 async function checkStudentScheduleConflicts(
@@ -263,6 +289,11 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    const timeError = scheduleTimeError(schedule);
+    if (timeError) {
+      return NextResponse.json({ success: false, error: timeError }, { status: 400 });
+    }
+
     // Check for room/time conflict
     if (room && schedule) {
       const conflict = await checkRoomConflict(admin, room, schedule, school_year);
@@ -270,6 +301,9 @@ export async function POST(request: NextRequest) {
         return NextResponse.json({ success: false, error: conflict }, { status: 409 });
       }
     }
+
+    const teacherClash = await checkTeacherConflict(admin, teacher_id, schedule, school_year);
+    if (teacherClash) return NextResponse.json({ success: false, error: teacherClash }, { status: 409 });
 
     // Check for duplicate/overlapping schedule on any student being added
     if (schedule && student_ids && student_ids.length > 0) {
@@ -301,7 +335,7 @@ export async function POST(request: NextRequest) {
     if (classError) {
       console.error('Error creating class:', classError);
       return NextResponse.json(
-        { success: false, error: 'Failed to create class' },
+        { success: false, error: subjectSaveError(classError, 'We could not create this subject. Please check the details and try again.') },
         { status: 500 }
       );
     }
@@ -369,11 +403,21 @@ export async function PUT(request: NextRequest) {
     }
 
     // Check for room/time conflict (exclude the class being edited)
+    const timeError = scheduleTimeError(schedule);
+    if (timeError) {
+      return NextResponse.json({ success: false, error: timeError }, { status: 400 });
+    }
+
     if (room && schedule && school_year) {
       const conflict = await checkRoomConflict(admin, room, schedule, school_year, id);
       if (conflict) {
         return NextResponse.json({ success: false, error: conflict }, { status: 409 });
       }
+    }
+
+    if (school_year) {
+      const teacherClash = await checkTeacherConflict(admin, teacher_id, schedule, school_year, id);
+      if (teacherClash) return NextResponse.json({ success: false, error: teacherClash }, { status: 409 });
     }
 
     // Check for duplicate/overlapping schedule on any student being (re)added
@@ -408,7 +452,7 @@ export async function PUT(request: NextRequest) {
     if (updateError) {
       console.error('Error updating class:', updateError);
       return NextResponse.json(
-        { success: false, error: 'Failed to update class' },
+        { success: false, error: subjectSaveError(updateError, 'We could not save changes to this subject. Please check the details and try again.') },
         { status: 500 }
       );
     }
@@ -511,7 +555,7 @@ export async function DELETE(request: NextRequest) {
     if (deleteError) {
       console.error('Error deleting class:', deleteError);
       return NextResponse.json(
-        { success: false, error: 'Failed to delete class' },
+        { success: false, error: 'We could not delete this subject. Please refresh the page and try again.' },
         { status: 500 }
       );
     }

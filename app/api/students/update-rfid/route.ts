@@ -148,14 +148,8 @@ export async function POST(request: Request) {
       )
     }
 
-    // Remove password from response
-    const studentWithoutPassword = { ...updatedStudent }
-    if (studentWithoutPassword.Password !== undefined) {
-      delete studentWithoutPassword.Password
-    }
-    if (studentWithoutPassword.password !== undefined) {
-      delete studentWithoutPassword.password
-    }
+    // Never echo a password or the card number back
+    const { password: _password, Password: _Password, rfid: _rfid, ...studentWithoutPassword } = updatedStudent as any
 
     return NextResponse.json({
       success: true,

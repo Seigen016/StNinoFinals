@@ -2,7 +2,10 @@
 
 import { formatDate } from '@/lib/format-date';
 import { GenderCell } from '@/components/admin/gender-cell';
+import { GenderSelect } from '@/components/gender-select';
 import { AddressData, AddressSelector } from '@/components/ui/address-selector';
+import { composeTreceAddress } from '@/lib/address';
+import { isValidPhPhone } from '@/lib/person';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import DatePicker from '@/components/ui/date-picker';
@@ -125,6 +128,9 @@ interface Teacher {
   status: string;
 }
 
+// Editing: streetDetails starts as the full saved address, used as-is unless a barangay is picked.
+const composeAddress = (a: AddressData) => composeTreceAddress(a, a.streetDetails);
+
 export default function TeacherManagementPage() {
   const { admin, loading: authLoading } = useAuth();
   const { refreshKey } = useRefresh();
@@ -144,13 +150,6 @@ export default function TeacherManagementPage() {
     streetDetails: '',
   };
 
-  // Default date of birth for 18 years old
-  const getDefault18YearsOld = () => {
-    const date = new Date();
-    date.setFullYear(date.getFullYear() - 18);
-    return date.toISOString().split('T')[0];
-  };
-
   const SUFFIX_OPTIONS = ['Jr.', 'Sr.', 'I', 'II', 'III', 'IV', 'V'];
 
   const [newTeacher, setNewTeacher] = useState({
@@ -163,8 +162,9 @@ export default function TeacherManagementPage() {
     specialization: '',
     email: '',
     phone_number: '',
-    date_of_birth: getDefault18YearsOld(),
+    date_of_birth: '', // admin picks it; the picker opens around 18 years ago
     date_hired: '',
+    gender: '',
     address: initialAddress,
     rfid: '',
   });
@@ -181,6 +181,7 @@ export default function TeacherManagementPage() {
     phone_number: '',
     date_of_birth: '',
     date_hired: '',
+    gender: '',
     address: initialAddress,
     rfid: '',
   });
@@ -228,6 +229,11 @@ export default function TeacherManagementPage() {
     if (!newTeacher.first_name.trim()) missing.push('First Name');
     if (!newTeacher.last_name.trim()) missing.push('Last Name');
     if (!newTeacher.email.trim()) missing.push('Email');
+    if (!newTeacher.department.trim()) missing.push('Department');
+    if (!isValidPhPhone(newTeacher.phone_number)) missing.push('Phone Number');
+    if (!newTeacher.date_of_birth) missing.push('Date of Birth');
+    if (!newTeacher.gender) missing.push('Gender');
+    if (!newTeacher.address.barangay || !newTeacher.address.streetDetails.trim()) missing.push('Address');
     if (missing.length) { setAddError(`Required: ${missing.join(', ')}`); return; }
     setAddingTeacher(true);
     setAddError('');
@@ -235,7 +241,7 @@ export default function TeacherManagementPage() {
     try {
       const tempPassword = `SN${Math.random().toString(36).slice(-6)}`;
 
-      const addressString = `${newTeacher.address.streetDetails}${newTeacher.address.barangayName ? ', ' + newTeacher.address.barangayName : ''}, Trece Martires City, Cavite`;
+      const addressString = composeAddress(newTeacher.address);
 
       const response = await fetch('/api/admin/teachers', {
         method: 'POST',
@@ -262,8 +268,9 @@ export default function TeacherManagementPage() {
         specialization: '',
         email: '',
         phone_number: '',
-        date_of_birth: getDefault18YearsOld(),
+        date_of_birth: '', // admin picks it; the picker opens around 18 years ago
         date_hired: '',
+        gender: '',
         address: initialAddress,
         rfid: '',
       });
@@ -286,12 +293,17 @@ export default function TeacherManagementPage() {
     if (!editTeacher.first_name.trim()) missing.push('First Name');
     if (!editTeacher.last_name.trim()) missing.push('Last Name');
     if (!editTeacher.email.trim()) missing.push('Email');
+    if (!editTeacher.department?.trim()) missing.push('Department');
+    if (!isValidPhPhone(editTeacher.phone_number)) missing.push('Phone Number');
+    if (!editTeacher.date_of_birth) missing.push('Date of Birth');
+    if (!editTeacher.gender) missing.push('Gender');
+    if (!composeAddress(editTeacher.address)) missing.push('Address');
     if (missing.length) { setEditError(`Required: ${missing.join(', ')}`); return; }
     setUpdatingTeacher(true);
     setEditError('');
 
     try {
-      const addressString = `${editTeacher.address.streetDetails}${editTeacher.address.barangayName ? ', ' + editTeacher.address.barangayName : ''}, Trece Martires City, Cavite`;
+      const addressString = composeAddress(editTeacher.address);
 
       const response = await fetch(`/api/admin/teachers/${editTeacher.id}`, {
         method: 'PUT',
@@ -388,6 +400,7 @@ export default function TeacherManagementPage() {
       phone_number: teacher.phone_number || '',
       date_of_birth: teacher.date_of_birth || '',
       date_hired: teacher.date_hired || '',
+      gender: teacher.gender || '',
       address: {
         barangay: '',
         barangayName: '',
@@ -518,7 +531,7 @@ export default function TeacherManagementPage() {
                     />
                   </div>
                   <div>
-                    <Label>Department</Label>
+                    <Label required>Department</Label>
                     <Select
                       value={newTeacher.department}
                       onValueChange={(value) =>
@@ -570,7 +583,7 @@ export default function TeacherManagementPage() {
                     />
                   </div>
                   <div>
-                    <Label>Phone Number</Label>
+                    <Label required>Phone Number</Label>
                     <div className="flex">
                       <span className="inline-flex items-center px-3 rounded-l-md border border-r-0 border-input bg-muted text-sm text-muted-foreground select-none">+63</span>
                       <Input
@@ -587,13 +600,17 @@ export default function TeacherManagementPage() {
                     </div>
                   </div>
                   <div>
-                    <Label>Date of Birth</Label>
+                    <Label required>Date of Birth</Label>
                     <DatePicker
                       value={newTeacher.date_of_birth}
                       onChange={(v) =>
                         setNewTeacher({ ...newTeacher, date_of_birth: v })
                       }
                     />
+                  </div>
+                  <div>
+                    <Label required>Gender</Label>
+                    <GenderSelect value={newTeacher.gender} onChange={(gender) => setNewTeacher({ ...newTeacher, gender })} />
                   </div>
                   <div>
                     <Label>Date Hired</Label>
@@ -612,7 +629,7 @@ export default function TeacherManagementPage() {
                     />
                   </div>
                   <div className="col-span-2">
-                    <Label>Address</Label>
+                    <Label required>Address</Label>
                     <AddressSelector
                       value={newTeacher.address}
                       onChange={(addr) =>
@@ -729,7 +746,7 @@ export default function TeacherManagementPage() {
                   />
                 </div>
                 <div>
-                  <Label>Department</Label>
+                  <Label required>Department</Label>
                   <Select
                     value={editTeacher.department}
                     onValueChange={(value) =>
@@ -781,7 +798,7 @@ export default function TeacherManagementPage() {
                   />
                 </div>
                 <div>
-                  <Label>Phone Number</Label>
+                  <Label required>Phone Number</Label>
                   <div className="flex">
                     <span className="inline-flex items-center px-3 rounded-l-md border border-r-0 border-input bg-muted text-sm text-muted-foreground select-none">+63</span>
                     <Input
@@ -798,13 +815,17 @@ export default function TeacherManagementPage() {
                   </div>
                 </div>
                 <div>
-                  <Label>Date of Birth</Label>
+                  <Label required>Date of Birth</Label>
                   <DatePicker
                     value={editTeacher.date_of_birth}
                     onChange={(v) =>
                       setEditTeacher({ ...editTeacher, date_of_birth: v })
                     }
                   />
+                </div>
+                <div>
+                  <Label required>Gender</Label>
+                  <GenderSelect value={editTeacher.gender} onChange={(gender) => setEditTeacher({ ...editTeacher, gender })} />
                 </div>
                 <div>
                   <Label>Date Hired</Label>
@@ -823,11 +844,18 @@ export default function TeacherManagementPage() {
                   />
                 </div>
                 <div className="col-span-2">
-                  <Label>Address</Label>
+                  <Label required>Address</Label>
                   <AddressSelector
                     value={editTeacher.address}
                     onChange={(addr) =>
-                      setEditTeacher({ ...editTeacher, address: addr })
+                      setEditTeacher({
+                        ...editTeacher,
+                        // First barangay pick replaces the saved full address with street-only entry
+                        address:
+                          addr.barangay && !editTeacher.address.barangay
+                            ? { ...addr, streetDetails: '' }
+                            : addr,
+                      })
                     }
                   />
                 </div>

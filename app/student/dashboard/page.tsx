@@ -59,7 +59,7 @@ interface DashboardData {
     teacher_name: string | null;
     is_active: boolean;
   }[];
-  recentAttendance: { date: string; timeIn: string | null; status: string }[];
+  recentAttendance: { date: string; scanTime: string; scanType: string | null; status: string }[];
 }
 
 function gradeColor(g: number): string {
@@ -437,7 +437,7 @@ export default function StudentDashboardPage() {
           ) : (
             <div className="flex flex-wrap gap-2">
               {recentAttendance.map((r, i) => {
-                const present = r.status === 'present';
+                const present = r.status === 'present' || r.status === 'late';
                 const date = new Date(r.date);
                 return (
                   <div
@@ -462,9 +462,10 @@ export default function StudentDashboardPage() {
                       )}
                       {present ? 'Present' : 'Absent'}
                     </span>
-                    {r.timeIn && (
+                    {r.scanTime && (
                       <span className="text-gray-500 mt-0.5">
-                        {new Date(r.timeIn).toLocaleTimeString('en-US', {
+                        {r.scanType === 'timeout' ? 'Out ' : r.scanType === 'timein' ? 'In ' : ''}
+                        {new Date(r.scanTime).toLocaleTimeString('en-US', {
                           hour: '2-digit',
                           minute: '2-digit',
                         })}

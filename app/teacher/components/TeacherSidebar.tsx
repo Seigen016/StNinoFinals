@@ -4,6 +4,7 @@ import { PortalSidebar, type PortalNavSection } from '@/components/portal-sideba
 import {
   BarChart3,
   BookOpen,
+  CalendarClock,
   CalendarDays,
   GraduationCap,
   HelpCircle,
@@ -33,6 +34,7 @@ const SECTIONS: PortalNavSection[] = [
     label: 'Teaching',
     entries: [
       { item: { label: 'My Classes', href: '/teacher/classes', icon: BookOpen } },
+      { item: { label: 'My Schedule', href: '/teacher/calendar', icon: CalendarClock } },
       { item: { label: 'Manage Grades', href: '/teacher/grades', icon: GraduationCap } },
       { item: { label: 'Attendance', href: '/teacher/attendance', icon: CalendarDays } },
       { item: { label: 'Reports', href: '/teacher/reports', icon: BarChart3 } },

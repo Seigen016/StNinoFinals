@@ -1,6 +1,7 @@
 'use client';
 
-import { formatDate, formatDateTime } from '@/lib/format-date';
+import { SecurityAlertDialog, type SecurityAlert } from '@/components/admin/security-alert-dialog';
+import { formatDate } from '@/lib/format-date';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
@@ -11,26 +12,12 @@ import {
   CardTitle,
 } from '@/components/ui/card';
 import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog';
-import {
   Popover,
   PopoverContent,
   PopoverTrigger,
 } from '@/components/ui/popover';
 import { supabase } from '@/lib/supabaseClient';
-import {
-  AlertTriangle,
-  CalendarDays,
-  Clock,
-  Radio,
-  User,
-  Users,
-} from 'lucide-react';
+import { CalendarDays, Clock, Radio, User, Users } from 'lucide-react';
 import Image from 'next/image';
 import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
@@ -43,17 +30,9 @@ interface AttendanceRecord {
   section: string;
   scanTime: string;
   status: string;
-  rfidCard: string;
   studentPhoto?: string;
   role?: string;
   scanType?: 'timein' | 'timeout' | null;
-}
-
-interface SecurityAlert {
-  rfidTag: string;
-  strikes: number;
-  occurredAt: string;
-  deviceId?: string | null;
 }
 
 export default function LiveAttendancePage() {
@@ -142,7 +121,6 @@ export default function LiveAttendancePage() {
           const row = payload.new;
           if (row?.event_type === 'three_strike_alert') {
             setSecurityAlert({
-              rfidTag: row.rfid_tag,
               strikes: row.metadata?.strike_count ?? 3,
               occurredAt: row.occurred_at,
               deviceId: row.device_id ?? null,
@@ -341,14 +319,6 @@ export default function LiveAttendancePage() {
                                   {formatDate(record.scanTime)}
                                 </p>
                               </div>
-                              <div className="pt-2 border-t">
-                                <p className="text-xs text-gray-500">
-                                  RFID Card
-                                </p>
-                                <p className="text-xs font-mono">
-                                  {record.rfidCard}
-                                </p>
-                              </div>
                               <Button
                                 size="sm"
                                 className="w-full mt-2 bg-red-800 hover:bg-red-900"
@@ -458,9 +428,6 @@ export default function LiveAttendancePage() {
                           <p className="text-sm text-gray-600">
                             {formatDate(latestRecord.scanTime)}
                           </p>
-                          <p className="text-xs text-gray-500 mt-2">
-                            RFID Card: {latestRecord.rfidCard}
-                          </p>
                         </div>
                         <div className="mt-4 pt-4 border-t border-red-200 flex gap-2">
                           <Badge
@@ -506,73 +473,8 @@ export default function LiveAttendancePage() {
         </div>
       </div>
 
-      {/* Three-Strike Security Alert Modal */}
-      <Dialog
-        open={!!securityAlert}
-        onOpenChange={(open) => {
-          if (!open) setSecurityAlert(null);
-        }}
-      >
-        <DialogContent className="max-w-md border-2 border-red-600">
-          <DialogHeader>
-            <DialogTitle className="flex items-center gap-2 text-red-700 text-xl">
-              <AlertTriangle className="w-6 h-6 animate-pulse" />
-              Security Alert — Unauthorized RFID
-            </DialogTitle>
-            <DialogDescription className="text-red-600 font-medium">
-              Three consecutive unauthorized scan attempts detected.
-            </DialogDescription>
-          </DialogHeader>
-
-          {securityAlert && (
-            <div className="space-y-4 pt-2">
-              <div className="bg-red-50 border border-red-200 rounded-lg p-4 space-y-3">
-                <div className="flex justify-between text-sm">
-                  <span className="text-gray-600 font-medium">
-                    RFID Tag Attempted
-                  </span>
-                  <span className="font-mono font-bold text-red-800">
-                    {securityAlert.rfidTag}
-                  </span>
-                </div>
-                <div className="flex justify-between text-sm">
-                  <span className="text-gray-600 font-medium">
-                    Consecutive Attempts
-                  </span>
-                  <span className="font-bold text-red-700">
-                    {securityAlert.strikes}
-                  </span>
-                </div>
-                <div className="flex justify-between text-sm">
-                  <span className="text-gray-600 font-medium">Timestamp</span>
-                  <span className="text-gray-800">
-                    {formatDateTime(securityAlert.occurredAt)}
-                  </span>
-                </div>
-                {securityAlert.deviceId && (
-                  <div className="flex justify-between text-sm">
-                    <span className="text-gray-600 font-medium">Device</span>
-                    <span className="text-gray-800">
-                      {securityAlert.deviceId}
-                    </span>
-                  </div>
-                )}
-              </div>
-              <p className="text-xs text-gray-500">
-                This event has been logged to the security events table. Assign
-                this RFID card in the Students or Teachers panel, or investigate
-                the source.
-              </p>
-              <Button
-                className="w-full bg-red-700 hover:bg-red-800"
-                onClick={() => setSecurityAlert(null)}
-              >
-                Acknowledge &amp; Dismiss
-              </Button>
-            </div>
-          )}
-        </DialogContent>
-      </Dialog>
+      {/* Three-Strike Security Alert (alarm sounds until acknowledged) */}
+      <SecurityAlertDialog alert={securityAlert} onAcknowledge={() => setSecurityAlert(null)} />
     </div>
   );
 }

@@ -1,7 +1,8 @@
 import { Database } from '@/database.types';
 import { EmailService } from '@/lib/services/email-service';
+import { normalizeGradeLevel } from '@/lib/grade-levels';
+import { normalizeGender } from '@/lib/gender';
 import { getSupabaseAdmin } from '@/lib/supabaseAdmin';
-import { supabase } from '@/lib/supabaseClient';
 import { NextResponse } from 'next/server';
 
 type Admission = Database['public']['Tables']['admissions']['Row'];
@@ -10,6 +11,8 @@ type Admission = Database['public']['Tables']['admissions']['Row'];
 export async function POST(request: Request) {
   try {
     const supabaseAdmin = getSupabaseAdmin();
+    // Was the public anon client; the admin client tags writes with the verified admin (Change Log)
+    const supabase = supabaseAdmin;
     const body = await request.json();
     const { admissionId, action } = body; // action: 'approve' or 'reject'
 
@@ -99,7 +102,7 @@ export async function POST(request: Request) {
           studentLastName: admission.last_name,
           email: admission.email_address,
           reason: rejectionReason,
-        });
+        }, wasApproved);
       } catch (emailError) {
         console.error('Rejection email error:', emailError);
       }
@@ -189,6 +192,7 @@ export async function POST(request: Request) {
           last_name: admission.last_name,
           middle_name: admission.middle_name || null,
           date_of_birth: admission.date_of_birth || null,
+          gender: normalizeGender(admission.gender),
           guardian_phone: admission.guardian_phone || admission.phone_number,
           guardian_name: admission.parent_name || null,
           guardian_email: admission.parent_email || null,
@@ -210,8 +214,9 @@ export async function POST(request: Request) {
                 address: admission.address_type !== 'current' ? admission.address || null : null,
                 current_address: admission.address_type === 'current' ? admission.address || null : null,
               }),
+          guardian_address: admission.guardian_address || null,
           role: 'student',
-          grade_level: admission.intended_grade_level,
+          grade_level: normalizeGradeLevel(admission.intended_grade_level),
           created_at: new Date().toISOString(),
           password_change_required: true,
         });
@@ -248,9 +253,9 @@ export async function POST(request: Request) {
           studentLastName: admission.last_name,
           email: admission.email_address,
           password: tempPassword,
-          gradeLevel: admission.intended_grade_level,
+          gradeLevel: normalizeGradeLevel(admission.intended_grade_level) ?? '',
           loginUrl: `${request.headers.get('origin')}/login?email=${encodeURIComponent(admission.email_address)}&password=${encodeURIComponent(tempPassword)}`,
-        });
+        }, wasRejected);
       } catch (emailError) {
         console.error('Email error:', emailError);
       }

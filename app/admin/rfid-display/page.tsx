@@ -1,27 +1,15 @@
 "use client"
 
+import { SecurityAlertDialog, type SecurityAlert } from '@/components/admin/security-alert-dialog';
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog"
 import { supabase } from "@/lib/supabaseClient"
-import { formatDate, formatDateTime } from "@/lib/format-date"
+import { formatDate } from "@/lib/format-date";
 import { useAlert } from "@/lib/use-alert"
 import { AlertTriangle, LogIn, LogOut, Radio, RefreshCcw, User } from "lucide-react"
 import Image from "next/image"
 import { useCallback, useEffect, useMemo, useState } from "react"
-
-interface SecurityAlert {
-  rfidTag: string
-  strikes: number
-  occurredAt: string
-}
 
 interface AttendanceRecord {
   id: string
@@ -31,7 +19,6 @@ interface AttendanceRecord {
   section: string
   scanTime: string
   status: string
-  rfidCard: string
   studentPhoto?: string
   scanType?: 'timein' | 'timeout' | null
   timeIn?: string | null
@@ -207,7 +194,6 @@ export default function RfidDisplayPage() {
           const row = payload.new
           if (row?.event_type === 'three_strike_alert') {
             setSecurityAlert({
-              rfidTag: row.rfid_tag,
               strikes: row.metadata?.strike_count ?? 3,
               occurredAt: row.occurred_at,
             })
@@ -502,46 +488,8 @@ export default function RfidDisplayPage() {
         )}
       </div>
 
-      {/* Three-Strike Security Alert */}
-      <Dialog open={!!securityAlert} onOpenChange={(open) => { if (!open) setSecurityAlert(null) }}>
-        <DialogContent className="max-w-md border-2 border-red-600 bg-gray-900 text-white">
-          <DialogHeader>
-            <DialogTitle className="flex items-center gap-2 text-red-400 text-xl">
-              <AlertTriangle className="w-6 h-6 animate-pulse" />
-              SECURITY ALERT
-            </DialogTitle>
-            <DialogDescription className="text-red-300 font-medium">
-              3 consecutive unauthorized RFID scan attempts detected!
-            </DialogDescription>
-          </DialogHeader>
-          {securityAlert && (
-            <div className="space-y-4 pt-2">
-              <div className="bg-red-950 border border-red-700 rounded-lg p-4 space-y-3">
-                <div className="flex justify-between text-sm">
-                  <span className="text-gray-400">RFID Tag</span>
-                  <span className="font-mono font-bold text-red-300">{securityAlert.rfidTag}</span>
-                </div>
-                <div className="flex justify-between text-sm">
-                  <span className="text-gray-400">Attempts</span>
-                  <span className="font-bold text-red-400">{securityAlert.strikes}</span>
-                </div>
-                <div className="flex justify-between text-sm">
-                  <span className="text-gray-400">Time</span>
-                  <span className="text-white">
-                    {formatDateTime(securityAlert.occurredAt)}
-                  </span>
-                </div>
-              </div>
-              <Button
-                className="w-full bg-red-700 hover:bg-red-800"
-                onClick={() => setSecurityAlert(null)}
-              >
-                Acknowledge &amp; Dismiss
-              </Button>
-            </div>
-          )}
-        </DialogContent>
-      </Dialog>
+      {/* Three-Strike Security Alert (alarm sounds until acknowledged) */}
+      <SecurityAlertDialog alert={securityAlert} onAcknowledge={() => setSecurityAlert(null)} />
     </div>
   )
 }

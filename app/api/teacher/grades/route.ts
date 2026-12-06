@@ -42,7 +42,7 @@ export async function GET(request: NextRequest) {
     const studentIds = enrollments.map((e) => e.user_id);
     const { data: students, error: studentsError } = await admin
       .from('users')
-      .select('id, first_name, last_name, student_number')
+      .select('id, first_name, last_name, student_number, gender')
       .in('id', studentIds)
       .eq('role', 'student');
 
@@ -87,6 +87,9 @@ export async function GET(request: NextRequest) {
         return {
           id: student.id,
           name: `${student.first_name} ${student.last_name}`,
+          first_name: student.first_name,
+          last_name: student.last_name,
+          gender: student.gender,
           studentId: student.student_number,
           grade: studentGrade?.grade?.toString() || '',
           status: studentGrade?.status ?? null,

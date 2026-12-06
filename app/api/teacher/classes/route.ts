@@ -73,7 +73,7 @@ export async function GET(request: NextRequest) {
           const { data: studentsData } = await admin
             .from('users')
             .select(
-              'id, first_name, last_name, student_number, grade_level, section'
+              'id, first_name, last_name, student_number, grade_level, section, gender'
             )
             .in('id', studentIds)
             .eq('role', 'student');

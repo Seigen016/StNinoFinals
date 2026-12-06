@@ -1,6 +1,8 @@
 import { EmailService } from '@/lib/services/email-service';
 import { getSupabaseAdmin } from '@/lib/supabaseAdmin';
 import { TextBeeService } from '@/services/textbee';
+import { findGuardianContact } from '@/lib/guardian-contact';
+import { manilaDayRange } from '@/lib/academic-period';
 import { formatDateTime } from '@/lib/format-date';
 import { NextResponse } from 'next/server';
 
@@ -401,7 +403,6 @@ export async function GET(request: Request) {
         section: isTeacher ? null : person?.section || 'N/A',
         scanTime: record.scan_time || record.created_at,
         status: record.status || 'Present',
-        rfidCard: record.rfid_card || record.rfid_tag || 'N/A',
         studentPhoto: person?.photo_url || null,
         scanType: scanType,
         timeIn: record.time_in || null,
@@ -593,12 +594,8 @@ export async function POST(request: Request) {
       );
     }
 
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-    const todayStart = today.toISOString();
-    const todayEnd = new Date(today);
-    todayEnd.setHours(23, 59, 59, 999);
-    const todayEndISO = todayEnd.toISOString();
+    // The school's day in Manila time (not the server's: Vercel runs on UTC)
+    const { start: todayStart, end: todayEndISO } = manilaDayRange();
 
     let studentId = scanData.studentId;
     if (!studentId && scanData.rfidCard) {
@@ -626,7 +623,6 @@ export async function POST(request: Request) {
           {
             success: false,
             error: `Database error: ${fetchError.message}`,
-            searchedRfid: rfidNormalized,
             records: [],
           },
           {
@@ -736,7 +732,6 @@ export async function POST(request: Request) {
                   gradeLevel: 'Assign in Admin',
                   section: '',
                   status: 'Registered',
-                  rfidCard: rfidNormalized,
                   scanType: 'assignment',
                 },
               },
@@ -792,7 +787,6 @@ export async function POST(request: Request) {
                     gradeLevel: 'Unauthorized Access',
                     section: '',
                     status: 'ALERT',
-                    rfidCard: rfidNormalized,
                   },
                   strikes,
                 },
@@ -813,9 +807,8 @@ export async function POST(request: Request) {
           return NextResponse.json(
             {
               success: false,
-              error: `No student or teacher found for RFID: ${rfidNormalized}. Please assign this RFID card in the admin panel.`,
-              searchedRfid: rfidNormalized,
-              message: `RFID ${rfidNormalized} not assigned to any student or teacher`,
+              error: 'This card is not assigned to any student or teacher. Please assign it in the admin panel.',
+              message: 'Card not registered',
             },
             {
               status: 200,
@@ -1109,7 +1102,6 @@ export async function POST(request: Request) {
       section: isTeacher ? null : personInfo?.section || 'N/A',
       scanTime: newRecord.scan_time || newRecord.created_at,
       status: newRecord.status || 'Present',
-      rfidCard: newRecord.rfid_card || scanData.rfidCard || 'N/A',
       studentPhoto:
         personInfo?.photo_url ||
         personInfo?.profile_picture ||
@@ -1148,156 +1140,12 @@ export async function POST(request: Request) {
         console.log('🔔 isTeacher:', isTeacher);
         console.log('🔔 scanType:', scanType);
 
-        let parentPhone: string | null = personInfo?.guardian_phone || null;
-        const parentRecords: any[] = [];
-
-        if (parentPhone) {
-          console.log(
-            '✅ Found guardian phone on student record:',
-            parentPhone
-          );
-        }
-
-        console.log('🔍 Student info for parent lookup:', {
-          guardian_phone: personInfo?.guardian_phone,
-          parent_id: personInfo?.parent_id,
-          parentId: personInfo?.parentId,
-          parent_email: personInfo?.parent_email,
-          parentEmail: personInfo?.parentEmail,
-          student_id: personInfo?.student_id,
-          student_number: personInfo?.student_number,
-          id: personInfo?.id,
-        });
-
-        try {
-          if (!parentPhone) {
-            const parentId =
-              personInfo?.parent_id || personInfo?.parentId || null;
-            if (parentId) {
-              const { data: parentRecord, error: pErr } = await supabaseClient
-                .from('users')
-                .select(
-                  'id, phone, mobile, phone_number, guardian_phone, email'
-                )
-                .eq('id', parentId)
-                .eq('role', 'parent')
-                .limit(1)
-                .single();
-              if (!pErr && parentRecord) parentRecords.push(parentRecord);
-            }
-
-            const parentEmail =
-              personInfo?.parent_email || personInfo?.parentEmail || null;
-            if (!parentRecords.length && parentEmail) {
-              const { data: parentRecord2, error: pErr2 } = await supabaseClient
-                .from('users')
-                .select(
-                  'id, phone, mobile, phone_number, guardian_phone, email'
-                )
-                .ilike('email', parentEmail)
-                .limit(1)
-                .single();
-              if (!pErr2 && parentRecord2) parentRecords.push(parentRecord2);
-            }
-
-            if (
-              !parentRecords.length &&
-              (personInfo?.student_id ||
-                personInfo?.student_number ||
-                personInfo?.id)
-            ) {
-              const sId =
-                personInfo?.student_id ||
-                personInfo?.student_number ||
-                personInfo?.id;
-              try {
-                const { data: linkedParentIds } = await supabaseClient
-                  .from('user_relationships')
-                  .select('user_id')
-                  .eq('related_user_id', sId)
-                  .limit(10);
-                if (linkedParentIds && linkedParentIds.length > 0) {
-                  const parentIds = linkedParentIds
-                    .map((r: any) => r.user_id)
-                    .filter(Boolean);
-                  if (parentIds.length > 0) {
-                    const { data: parentsFromLink } = await supabaseClient
-                      .from('users')
-                      .select(
-                        'id, phone, mobile, phone_number, guardian_phone, email'
-                      )
-                      .eq('role', 'parent')
-                      .in('id', parentIds);
-                    if (parentsFromLink) parentRecords.push(...parentsFromLink);
-                  }
-                }
-              } catch (linkError) {}
-            }
-
-            if (parentRecords && parentRecords.length > 0) {
-              const p = parentRecords[0];
-              parentPhone =
-                p?.guardian_phone ||
-                p?.phone ||
-                p?.mobile ||
-                p?.phone_number ||
-                null;
-              console.log('✅ Found parent from database:', {
-                id: p?.id,
-                guardian_phone: p?.guardian_phone,
-                phone: p?.phone,
-                mobile: p?.mobile,
-                phone_number: p?.phone_number,
-                finalPhone: parentPhone,
-              });
-            } else {
-              console.log('⚠️ No parent records found from database queries');
-            }
-          }
-        } catch (parentQueryError) {
-          console.warn(
-            'Unable to query parents table for phone number:',
-            parentQueryError
-          );
-        }
-
-        console.log('🔍 Checking direct student fields for parent phone...');
-        if (!parentPhone && personInfo) {
-          const possibleParentFields = [
-            'parent_phone',
-            'parentPhone',
-            'parent_contact',
-            'parentContact',
-            'parent_mobile',
-            'parentMobile',
-            'phone_number',
-            'phone',
-            'emergency_contact',
-            'emergencyContact',
-          ];
-
-          console.log(
-            '📋 Available fields in personInfo:',
-            Object.keys(personInfo)
-          );
-
-          for (const f of possibleParentFields) {
-            const val = personInfo[f];
-            if (val) {
-              parentPhone = val;
-              console.log(`✅ Found parent phone in field "${f}":`, val);
-              break;
-            }
-          }
-
-          if (!parentPhone) {
-            console.log('❌ No parent phone found in any student field');
-            console.log(
-              '📄 Full personInfo:',
-              JSON.stringify(personInfo, null, 2)
-            );
-          }
-        }
+        // Guardian phone/email: the student's record (from admission), else their linked guardian
+        // account. The old lookup searched by LRN and asked for columns that don't exist, so it
+        // never found the guardian and fell back to the student's own phone.
+        const guardian = await findGuardianContact(supabaseClient, personInfo);
+        const parentPhone = guardian.phone;
+        console.log('🔍 Guardian contact:', { hasPhone: !!guardian.phone, hasEmail: !!guardian.email });
 
         if (parentPhone) {
           console.log('📞 Parent phone found (raw):', parentPhone);
@@ -1372,9 +1220,9 @@ export async function POST(request: Request) {
           console.log('👤 Person info:', personInfo);
         }
 
-        // Send email notification to parent
-        if (parentRecords && parentRecords.length > 0) {
-          const parentEmail = parentRecords[0]?.email;
+        // Send email notification to the guardian
+        {
+          const parentEmail = guardian.email;
           if (parentEmail) {
             try {
               const readableTime = formatDateTime(new Date());
