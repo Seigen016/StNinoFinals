@@ -17,10 +17,17 @@ export function nameCase<T>(value: T): T {
 /** Name fields that get name-cased on every create/edit API. */
 export const NAME_FIELDS = ['first_name', 'middle_name', 'last_name', 'suffix', 'parent_name', 'guardian_name'];
 
+/** "iii" → "III", "jr." → "Jr.": roman-numeral suffixes stay uppercase, the rest are name-cased. */
+export function suffixCase<T>(value: T): T {
+  if (typeof value !== 'string') return value;
+  const v = value.trim();
+  return (/^(i{1,3}|iv|vi{0,3}|ix|x)$/i.test(v) ? v.toUpperCase() : nameCase(v)) as T;
+}
+
 /** Name-cases the name fields present on a body (first/middle/last/suffix). */
 export function nameCaseFields<T extends Record<string, any>>(body: T, fields: string[]): T {
   const out: Record<string, any> = { ...body };
-  for (const f of fields) if (f in out) out[f] = nameCase(out[f]);
+  for (const f of fields) if (f in out) out[f] = f === 'suffix' ? suffixCase(out[f]) : nameCase(out[f]);
   return out as T;
 }
 
@@ -41,3 +48,12 @@ export function birthDateError(dateOfBirth: string | null | undefined, now: Date
   if (year > max) return `Applicants must be born in ${max} or earlier.`;
   return null;
 }
+
+/** "Juan Miguel" + "dela Cruz" → "Juan Miguel D." — enough for a parent to confirm, not a full name. */
+export function maskStudentName(first: string | null | undefined, last: string | null | undefined): string {
+  const initial = (last ?? '').trim().charAt(0).toUpperCase();
+  return [(first ?? '').trim(), initial && `${initial}.`].filter(Boolean).join(' ');
+}
+
+/** +63XXXXXXXXXX or 09XXXXXXXXX (same rule the admissions API uses). */
+export const isValidPhPhone = (v: string | null | undefined) => /^(\+63\d{10}|0\d{10})$/.test((v ?? '').trim());

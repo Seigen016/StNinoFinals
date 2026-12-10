@@ -1,3 +1,5 @@
+import { countSectionStudents, fullSectionError } from '@/lib/sections';
+import { findSectionClassIds } from '@/lib/enrollment-request';
 import { friendlyError } from '@/lib/error-message';
 import { EmailService } from '@/lib/services/email-service';
 import { normalizeSchoolYear } from '@/lib/school-year';
@@ -13,7 +15,7 @@ export async function GET(request: NextRequest) {
   let query = supabase
     .from('enrollment_requests')
     .select(
-      `*, student:users!enrollment_requests_student_id_fkey(id, first_name, last_name, email)`
+      `*, student:users!enrollment_requests_student_id_fkey(id, first_name, last_name, email, student_number), assigned_section:sections(name)`
     )
     .order('created_at', { ascending: false });
 
@@ -104,6 +106,27 @@ export async function PATCH(request: NextRequest) {
       }
     }
 
+    // Section capacity: no approval into a full section (a student already in it doesn't need a new seat)
+    if (status === 'approved' && sectionId) {
+      const { data: target } = await supabase
+        .from('sections')
+        .select('name, grade_level, max_capacity')
+        .eq('id', sectionId)
+        .maybeSingle();
+      if (target) {
+        const { data: me } = await supabase
+          .from('users')
+          .select('section, grade_level')
+          .eq('id', (enrollmentRequest as any).student_id)
+          .maybeSingle();
+        const alreadyThere = me?.section === target.name && me?.grade_level === target.grade_level;
+        const full = alreadyThere
+          ? null
+          : fullSectionError(target.name, await countSectionStudents(supabase, target.name, target.grade_level), target.max_capacity);
+        if (full) return NextResponse.json({ success: false, error: full }, { status: 409 });
+      }
+    }
+
     // Build the update payload
     const updatePayload: Record<string, unknown> = {
       status,
@@ -133,6 +156,10 @@ export async function PATCH(request: NextRequest) {
       );
     }
 
+    // Told back to the admin, so an approval into a section with no subjects yet is not silent
+    let enrolledSubjects: number | null = null;
+    let enrolledSection: string | null = null;
+
     if (status === 'approved') {
       let classIdsToEnroll: string[] = [];
       let sectionName: string | null = null;
@@ -156,35 +183,21 @@ export async function PATCH(request: NextRequest) {
         sectionName   = section.name;
         gradeForUpdate = section.grade_level;
 
-        // Find all classes belonging to this section (by section_id FK first)
-        // Select semester too so we can filter by entry_quarter if needed
-        let { data: sectionClasses } = await supabase
-          .from('classes')
-          .select('id, semester')
-          .eq('section_id', sectionId);
-
-        // Fallback: match by section text + grade + year if FK link not yet populated
-        if (!sectionClasses || sectionClasses.length === 0) {
-          const { data: textClasses } = await supabase
-            .from('classes')
-            .select('id, semester')
-            .eq('section', section.name)
-            .eq('grade_level', section.grade_level)
-            .eq('school_year', section.school_year);
-          sectionClasses = textClasses ?? [];
+        // All of the section's subjects (a mid-year transferee only from their entry quarter).
+        // This used to ask for a 'semester' column that no longer exists, so the lookup failed
+        // silently and approved students were put in no subjects at all.
+        const found = await findSectionClassIds(supabase, section, entryQuarter);
+        if ('error' in found) {
+          console.error('Section subjects lookup error:', found.error);
+          return NextResponse.json(
+            {
+              success: false,
+              error: 'The request was approved, but we could not load the section’s subjects to enroll the student. Please try approving again.',
+            },
+            { status: 500 }
+          );
         }
-
-        // For transferees/returnees entering mid-year, only enroll from entry_quarter
-        const eq = entryQuarter ? Number(entryQuarter) : null;
-        if (eq && eq > 1 && sectionClasses) {
-          sectionClasses = sectionClasses.filter((c) => {
-            const q = parseInt(String((c as any).semester ?? ''));
-            // Keep class if quarter can't be determined OR it's >= entry quarter
-            return isNaN(q) || q >= eq;
-          });
-        }
-
-        classIdsToEnroll = (sectionClasses || []).map((c) => c.id);
+        classIdsToEnroll = found.classIds;
       } else if (classId) {
         // ── Legacy class-based path ───────────────────────────────────────────
         const { data: assignedClass } = await supabase
@@ -233,6 +246,9 @@ export async function PATCH(request: NextRequest) {
           );
         }
       }
+
+      enrolledSubjects = classIdsToEnroll.length;
+      enrolledSection = sectionName && gradeForUpdate ? `${gradeForUpdate} – ${sectionName}` : null;
 
       // Update student's grade_level and section
       if (gradeForUpdate) {
@@ -309,7 +325,7 @@ export async function PATCH(request: NextRequest) {
       }
     }
 
-    return NextResponse.json({ success: true });
+    return NextResponse.json({ success: true, enrolledSubjects, section: enrolledSection });
   } catch (e) {
     console.error('Enrollment request PATCH error:', e);
     return NextResponse.json(

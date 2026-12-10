@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button';
 import {
   Dialog,
   DialogContent,
+  DialogDescription,
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
@@ -15,272 +16,17 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { GRADE_LEVELS, normalizeGradeLevel } from '@/lib/grade-levels';
+import { CapacityField } from '@/components/ui/capacity-field';
+import { SECTION_MAX_CAPACITY, capacityError, newSectionCapacityError } from '@/lib/sections';
 import { useRefresh } from '@/lib/refresh-context';
 import { SHS_STRANDS } from '@/lib/school-year';
 import { useAlert } from '@/lib/use-alert';
-import { Archive, ArchiveRestore, Loader2, Plus, Save, Trash2, UserPlus, X } from 'lucide-react';
+import { Archive, ArchiveRestore, Loader2, Plus, Trash2, UserPlus } from 'lucide-react';
 import { useEffect, useState } from 'react';
 
-const GRADE_LEVELS = [
-  'Kinder',
-  ...Array.from({ length: 12 }, (_, i) => `Grade ${i + 1}`),
-];
-
-// ─── Section template management (system_settings JSON blob) ─────────────────
-
-function TemplateSectionsPanel() {
-  const [sectionsByGrade, setSectionsByGrade] = useState<
-    Record<string, string[]>
-  >({});
-  const [selectedGrade, setSelectedGrade] = useState('');
-  const [newSectionName, setNewSectionName] = useState('');
-  const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
-  const [addError, setAddError] = useState<string | null>(null);
-  const { showAlert } = useAlert();
-  const { refreshKey } = useRefresh();
-
-  useEffect(() => {
-    const load = async () => {
-      try {
-        const res = await fetch('/api/admin/settings/sections');
-        const data = await res.json();
-        if (data.success && data.sections) setSectionsByGrade(data.sections);
-      } catch {
-        // silent
-      } finally {
-        setLoading(false);
-      }
-    };
-    load();
-  }, [refreshKey]);
-
-  const handleAdd = () => {
-    if (!selectedGrade || !newSectionName.trim()) return;
-    const name = newSectionName.trim();
-    const existing = sectionsByGrade[selectedGrade] || [];
-    if (existing.map((s) => s.toLowerCase()).includes(name.toLowerCase())) {
-      setAddError(`"${name}" already exists in ${selectedGrade}.`);
-      return;
-    }
-    setAddError(null);
-    setSectionsByGrade((prev) => ({
-      ...prev,
-      [selectedGrade]: [...(prev[selectedGrade] || []), name].sort(),
-    }));
-    setNewSectionName('');
-  };
-
-  const handleRemove = async (grade: string, section: string) => {
-    try {
-      const res = await fetch(
-        `/api/admin/students?gradeLevel=${encodeURIComponent(grade)}&section=${encodeURIComponent(section)}`
-      );
-      const data = await res.json();
-      const enrolled = (data.students || []).filter(
-        (s: { is_archived?: boolean }) => !s.is_archived
-      ).length;
-      if (enrolled > 0) {
-        showAlert({
-          message: `Cannot remove "${section}" — ${enrolled} student${enrolled !== 1 ? 's are' : ' is'} enrolled in this section.`,
-          type: 'error',
-        });
-        return;
-      }
-    } catch {
-      // allow removal if check fails
-    }
-    setSectionsByGrade((prev) => {
-      const updated = (prev[grade] || []).filter((s) => s !== section);
-      if (updated.length === 0) {
-        const { [grade]: _, ...rest } = prev;
-        return rest;
-      }
-      return { ...prev, [grade]: updated };
-    });
-  };
-
-  const handleSave = async () => {
-    setSaving(true);
-    try {
-      const res = await fetch('/api/admin/settings/sections', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ sections: sectionsByGrade }),
-      });
-      const data = await res.json();
-      if (data.success) {
-        showAlert({
-          message: 'Templates saved successfully!',
-          type: 'success',
-        });
-      } else {
-        showAlert({ message: 'Failed to save.', type: 'error' });
-      }
-    } catch {
-      showAlert({ message: 'Network error. Please try again.', type: 'error' });
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const total = Object.values(sectionsByGrade).reduce(
-    (n, a) => n + a.length,
-    0
-  );
-  const gradeCount = Object.keys(sectionsByGrade).filter(
-    (g) => sectionsByGrade[g].length > 0
-  ).length;
-
-  if (loading)
-    return (
-      <div className="py-8 flex justify-center">
-        <Loader2 className="w-6 h-6 animate-spin text-gray-400" />
-      </div>
-    );
-
-  return (
-    <div className="space-y-3">
-      <div>
-        <h3 className="text-sm font-semibold text-gray-800">
-          Section Name Templates
-        </h3>
-        <p className="text-xs text-gray-400 mt-0.5">
-          Define which section names exist per grade. These are used as
-          templates when creating formal sections for a school year.
-        </p>
-      </div>
-
-      <div className="bg-white rounded-xl border border-gray-200 shadow-sm px-4 py-3">
-        <div className="flex flex-col sm:flex-row gap-2">
-          <Select
-            value={selectedGrade}
-            onValueChange={(v) => {
-              setSelectedGrade(v);
-              setAddError(null);
-            }}
-          >
-            <SelectTrigger className="w-full sm:w-48 h-8 text-sm">
-              <SelectValue placeholder="Grade level" />
-            </SelectTrigger>
-            <SelectContent>
-              {GRADE_LEVELS.map((g) => (
-                <SelectItem key={g} value={g}>
-                  {g}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-          <div className="flex-1 space-y-1">
-            <input
-              className={`w-full px-3 py-1.5 text-sm border rounded-lg focus:outline-none focus:ring-2 bg-white ${
-                addError
-                  ? 'border-red-400 focus:ring-red-400/20 text-red-900 placeholder:text-red-300'
-                  : 'border-gray-200 focus:ring-gray-900/10'
-              }`}
-              placeholder="Section name (e.g. St. Mary, Section A)"
-              value={newSectionName}
-              onChange={(e) => {
-                setNewSectionName(e.target.value);
-                setAddError(null);
-              }}
-              onKeyDown={(e) => e.key === 'Enter' && handleAdd()}
-            />
-            {addError && <p className="text-xs text-red-500">{addError}</p>}
-          </div>
-          <Button
-            size="sm"
-            onClick={handleAdd}
-            disabled={!selectedGrade || !newSectionName.trim()}
-            className="bg-primary hover:bg-primary/90 text-white shrink-0"
-          >
-            <Plus className="w-3.5 h-3.5 mr-1.5" />
-            Add
-          </Button>
-          <Button
-            size="sm"
-            onClick={handleSave}
-            disabled={saving}
-            variant="outline"
-            className="shrink-0"
-          >
-            <Save className="w-3.5 h-3.5 mr-1.5" />
-            {saving ? 'Saving…' : 'Save'}
-          </Button>
-        </div>
-      </div>
-
-      <div className="bg-white rounded-xl border border-gray-200 overflow-hidden shadow-sm">
-        <div className="overflow-x-auto">
-        <table className="w-full min-w-[440px]">
-          <thead>
-            <tr className="bg-gray-50">
-              <th className="px-5 py-2.5 text-left text-[11px] font-semibold text-gray-400 uppercase tracking-wider w-44">
-                Grade
-              </th>
-              <th className="px-4 py-2.5 text-left text-[11px] font-semibold text-gray-400 uppercase tracking-wider">
-                Sections
-              </th>
-              <th className="px-4 py-2.5 text-right text-[11px] font-semibold text-gray-400 uppercase tracking-wider w-16 pr-5">
-                Count
-              </th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-gray-100">
-            {GRADE_LEVELS.map((grade) => {
-              const sections = sectionsByGrade[grade] || [];
-              return (
-                <tr key={grade} className="hover:bg-gray-50">
-                  <td className="px-5 py-3 text-sm font-medium text-gray-900 align-top whitespace-nowrap">
-                    {grade}
-                  </td>
-                  <td className="px-4 py-3 align-top">
-                    {sections.length === 0 ? (
-                      <span className="text-gray-300 text-sm">—</span>
-                    ) : (
-                      <div className="flex flex-wrap gap-1.5">
-                        {sections.map((section) => (
-                          <span
-                            key={section}
-                            className="inline-flex items-center gap-1 text-xs font-medium bg-gray-100 text-gray-700 pl-2.5 pr-1.5 py-1 rounded-full"
-                          >
-                            {section}
-                            <button
-                              onClick={() => handleRemove(grade, section)}
-                              className="rounded-full p-0.5 text-gray-400 hover:text-gray-700 hover:bg-gray-300 active:scale-90 transition-[color,background-color,transform] duration-150 ease-out"
-                            >
-                              <X className="w-3 h-3" />
-                            </button>
-                          </span>
-                        ))}
-                      </div>
-                    )}
-                  </td>
-                  <td className="px-4 py-3 pr-5 text-right align-top">
-                    {sections.length > 0 ? (
-                      <span className="text-xs font-medium text-gray-500 tabular-nums">
-                        {sections.length}
-                      </span>
-                    ) : (
-                      <span className="text-gray-300">—</span>
-                    )}
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-        </div>
-        <div className="px-5 py-2.5 border-t border-gray-100">
-          <span className="text-[11px] text-gray-400">
-            {total} section{total !== 1 ? 's' : ''} across {gradeCount} grade
-            level{gradeCount !== 1 ? 's' : ''}
-          </span>
-        </div>
-      </div>
-    </div>
-  );
-}
 
 // ─── Batch Enroll Modal ───────────────────────────────────────────────────────
 
@@ -309,11 +55,14 @@ function BatchEnrollModal({
   const [enrolling, setEnrolling] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [search, setSearch] = useState('');
+  // Client: only the section's grade level by default; other grades only on purpose
+  const [otherGrades, setOtherGrades] = useState(false);
 
   useEffect(() => {
     if (!open || !section) return;
     setSelected(new Set());
     setSearch('');
+    setOtherGrades(false);
     setLoading(true);
     fetch(`/api/admin/sections/eligible-students?sectionId=${section.id}`)
       .then((r) => r.json())
@@ -324,7 +73,11 @@ function BatchEnrollModal({
       .finally(() => setLoading(false));
   }, [open, section]);
 
+  const sameGrade = (s: EligibleStudent) =>
+    normalizeGradeLevel(s.gradeLevel) === normalizeGradeLevel(section?.grade_level);
+  const otherGradeCount = students.filter((s) => !sameGrade(s)).length;
   const filtered = students.filter((s) => {
+    if (!otherGrades && !sameGrade(s)) return false;
     const q = search.toLowerCase();
     return (
       s.firstName.toLowerCase().includes(q) ||
@@ -421,6 +174,20 @@ function BatchEnrollModal({
           value={search}
           onChange={(e) => setSearch(e.target.value)}
         />
+        {otherGradeCount > 0 && (
+          <label className="flex items-center gap-2 text-xs text-gray-500 cursor-pointer select-none -mt-1">
+            <input
+              type="checkbox"
+              checked={otherGrades}
+              onChange={(e) => {
+                setOtherGrades(e.target.checked);
+                setSelected(new Set()); // never enroll someone you can't see
+              }}
+              className="rounded border-gray-300"
+            />
+            Also show students from other grade levels ({otherGradeCount})
+          </label>
+        )}
 
         <div className="border border-gray-200 rounded-xl overflow-hidden">
           {loading ? (
@@ -429,8 +196,8 @@ function BatchEnrollModal({
             </div>
           ) : filtered.length === 0 ? (
             <p className="py-8 text-center text-sm text-gray-400">
-              {students.length === 0
-                ? 'No eligible students for this section.'
+              {students.length === 0 || (!otherGrades && students.every((s) => !sameGrade(s)))
+                ? `No ${section?.grade_level ?? ''} students without a section.`
                 : 'No students match your search.'}
             </p>
           ) : (
@@ -518,6 +285,75 @@ interface SectionRow {
   class_count: number;
 }
 
+// Click the number to change a section's capacity (can't go below its current students)
+function CapacityCell({ section, onSaved }: { section: SectionRow; onSaved: (capacity: number) => void }) {
+  const { showAlert } = useAlert();
+  const [editing, setEditing] = useState(false);
+  const [value, setValue] = useState(String(section.max_capacity));
+  const [saving, setSaving] = useState(false);
+
+  const save = async () => {
+    const capacity = Number(value);
+    if (capacity === section.max_capacity) return setEditing(false);
+    setSaving(true);
+    try {
+      const res = await fetch('/api/admin/sections', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: section.id, max_capacity: capacity }),
+      });
+      const data = await res.json();
+      if (!data.success) throw new Error(data.error);
+      onSaved(capacity);
+      setEditing(false);
+    } catch (e: any) {
+      showAlert({ message: e?.message || 'We could not save the new capacity.', type: 'error' });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  if (!editing) {
+    return (
+      <button
+        onClick={() => { setValue(String(section.max_capacity)); setEditing(true); }}
+        className="px-2 py-0.5 rounded hover:bg-gray-100 underline decoration-dotted underline-offset-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gray-900/20"
+        title="Change capacity"
+        aria-label={`Capacity ${section.max_capacity}, click to change`}
+      >
+        {section.max_capacity}
+      </button>
+    );
+  }
+  const problem = capacityError(Number(value), section.student_count);
+  return (
+    <div className="inline-flex flex-col items-center">
+      <input
+        type="number"
+        min={Math.max(1, section.student_count)}
+        max={SECTION_MAX_CAPACITY}
+        autoFocus
+        disabled={saving}
+        value={value}
+        onChange={(e) => setValue(e.target.value)}
+        onBlur={() => (problem ? setEditing(false) : save())}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' && !problem) save();
+          if (e.key === 'Escape') setEditing(false);
+        }}
+        aria-invalid={problem ? true : undefined}
+        className={`w-16 px-1.5 py-0.5 text-sm text-center border rounded focus:outline-none focus:ring-2 ${problem ? 'border-red-500 focus:ring-red-500/30' : 'border-gray-300 focus:ring-gray-900/10'}`}
+        aria-label="Section capacity"
+      />
+      {problem && (
+        <span role="alert" className="mt-1 max-w-[11rem] text-[11px] leading-tight text-red-600 whitespace-normal">
+          {problem}
+        </span>
+      )}
+    </div>
+  );
+}
+
 function FormalSectionsPanel() {
   const [schoolYear, setSchoolYear] = useState('');
   const [sections, setSections] = useState<SectionRow[]>([]);
@@ -533,11 +369,14 @@ function FormalSectionsPanel() {
   const [addGrade, setAddGrade] = useState('');
   const [addName, setAddName] = useState('');
   const [addCapacity, setAddCapacity] = useState('45');
+  const addCapacityError = newSectionCapacityError(addCapacity);
   const [addStrand, setAddStrand] = useState('');
   const addIsSHS = addGrade === 'Grade 11' || addGrade === 'Grade 12';
   const [adding, setAdding] = useState(false);
+  const [showAddSection, setShowAddSection] = useState(false);
 
   const { showAlert } = useAlert();
+  const { refreshKey } = useRefresh();
 
   useEffect(() => {
     // School year defaults to the active one via SchoolYearTabs
@@ -569,7 +408,7 @@ function FormalSectionsPanel() {
 
   useEffect(() => {
     if (schoolYear) loadSections(schoolYear, showArchived);
-  }, [schoolYear, showArchived]);
+  }, [schoolYear, showArchived, refreshKey]);
 
   const handleArchive = async (id: string, name: string) => {
     setArchiving(id);
@@ -639,7 +478,7 @@ function FormalSectionsPanel() {
   };
 
   const handleAdd = async () => {
-    if (!addGrade || !addName.trim() || !schoolYear || (addIsSHS && !addStrand)) return;
+    if (!addGrade || !addName.trim() || !schoolYear || (addIsSHS && !addStrand) || addCapacityError) return;
     setAdding(true);
     try {
       const res = await fetch('/api/admin/sections', {
@@ -657,6 +496,7 @@ function FormalSectionsPanel() {
       if (data.success) {
         setSections((prev) => [...prev, data.section]);
         setAddName('');
+        setShowAddSection(false);
         showAlert({
           message: `Section "${data.section.name}" created.`,
           type: 'success',
@@ -755,66 +595,95 @@ function FormalSectionsPanel() {
       <div className="bg-white rounded-xl border border-gray-200 shadow-sm px-4 py-3 space-y-3">
         <SchoolYearTabs value={schoolYear} onChange={setSchoolYear} allowAll={false} />
 
-        {/* Quick add row */}
         {!showArchived && (
-        <div className="flex flex-col sm:flex-row gap-2 border-t border-gray-100 pt-3">
-          <Select value={addGrade} onValueChange={setAddGrade}>
-            <SelectTrigger className="w-full sm:w-40 h-8 text-sm">
-              <SelectValue placeholder="Grade" />
-            </SelectTrigger>
-            <SelectContent>
-              {GRADE_LEVELS.map((g) => (
-                <SelectItem key={g} value={g}>
-                  {g}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-          {addIsSHS && (
-            <Select value={addStrand} onValueChange={setAddStrand}>
-              <SelectTrigger className="w-full sm:w-40 h-8 text-sm">
-                <SelectValue placeholder="Strand" />
-              </SelectTrigger>
-              <SelectContent>
-                {SHS_STRANDS.map((s) => (
-                  <SelectItem key={s} value={s}>
-                    {s}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          )}
-          <input
-            className="flex-1 px-3 py-1.5 text-sm border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-gray-900/10 bg-white"
-            placeholder="Section name"
-            value={addName}
-            onChange={(e) => setAddName(e.target.value)}
-            onKeyDown={(e) => e.key === 'Enter' && handleAdd()}
-          />
-          <input
-            type="number"
-            className="w-20 px-3 py-1.5 text-sm border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-gray-900/10 bg-white"
-            placeholder="Cap."
-            value={addCapacity}
-            onChange={(e) => setAddCapacity(e.target.value)}
-            min={1}
-          />
-          <Button
-            size="sm"
-            onClick={handleAdd}
-            disabled={adding || !addGrade || !addName.trim() || (addIsSHS && !addStrand)}
-            className="bg-primary hover:bg-primary/90 text-white shrink-0"
-          >
-            {adding ? (
-              <Loader2 className="w-3.5 h-3.5 animate-spin" />
-            ) : (
+          <div className="flex justify-end border-t border-gray-100 pt-3">
+            <Button
+              size="sm"
+              onClick={() => setShowAddSection(true)}
+              className="bg-primary hover:bg-primary/90 text-white"
+            >
               <Plus className="w-3.5 h-3.5 mr-1" />
-            )}
-            Add
-          </Button>
-        </div>
+              Add Section
+            </Button>
+          </div>
         )}
       </div>
+
+      <Dialog open={showAddSection} onOpenChange={setShowAddSection}>
+        <DialogContent className="max-w-lg">
+          <DialogHeader>
+            <DialogTitle>Add Section</DialogTitle>
+            <DialogDescription>New section for school year {schoolYear}.</DialogDescription>
+          </DialogHeader>
+          <div className="grid grid-cols-2 gap-4 py-2">
+            <div className="space-y-2">
+              <Label required>Grade Level</Label>
+              <Select value={addGrade} onValueChange={setAddGrade}>
+                <SelectTrigger>
+                  <SelectValue placeholder="Select grade" />
+                </SelectTrigger>
+                <SelectContent>
+                  {GRADE_LEVELS.map((g) => (
+                    <SelectItem key={g} value={g}>
+                      {g}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            {addIsSHS ? (
+              <div className="space-y-2">
+                <Label required>Strand</Label>
+                <Select value={addStrand} onValueChange={setAddStrand}>
+                  <SelectTrigger>
+                    <SelectValue placeholder="Select strand" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {SHS_STRANDS.map((s) => (
+                      <SelectItem key={s} value={s}>
+                        {s}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            ) : (
+              <div />
+            )}
+            <div className="space-y-2">
+              <Label htmlFor="sectionName" required>Section Name</Label>
+              <Input
+                id="sectionName"
+                placeholder="e.g. Rizal"
+                value={addName}
+                onChange={(e) => setAddName(e.target.value)}
+                onKeyDown={(e) => e.key === 'Enter' && handleAdd()}
+              />
+            </div>
+            <CapacityField
+              id="sectionCapacity"
+              label="Capacity"
+              value={addCapacity}
+              onChange={setAddCapacity}
+              error={addCapacityError}
+              hint={`Up to ${SECTION_MAX_CAPACITY} students. Leave blank for 45.`}
+            />
+          </div>
+          <div className="flex justify-end gap-2 pt-2">
+            <Button variant="outline" onClick={() => setShowAddSection(false)} disabled={adding}>
+              Cancel
+            </Button>
+            <Button
+              onClick={handleAdd}
+              disabled={adding || !addGrade || !addName.trim() || (addIsSHS && !addStrand) || !!addCapacityError}
+              className="bg-primary hover:bg-primary/90 text-white"
+            >
+              {adding && <Loader2 className="w-3.5 h-3.5 mr-1 animate-spin" />}
+              Save Section
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
 
       {/* Sections table */}
       <div className="bg-white rounded-xl border border-gray-200 overflow-hidden shadow-sm">
@@ -885,7 +754,10 @@ function FormalSectionsPanel() {
                       </span>
                     </td>
                     <td className="px-4 py-2.5 text-center text-sm text-gray-500 tabular-nums">
-                      {sec.max_capacity}
+                      <CapacityCell
+                        section={sec}
+                        onSaved={(cap) => setSections((prev) => prev.map((x) => (x.id === sec.id ? { ...x, max_capacity: cap } : x)))}
+                      />
                     </td>
                     <td className="px-4 py-2.5 text-center text-sm text-gray-500 tabular-nums">
                       {sec.class_count}

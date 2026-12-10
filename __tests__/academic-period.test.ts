@@ -4,6 +4,7 @@ import {
   getTodayISO,
   isCurrentPeriodGrade,
   pickCurrentPeriod,
+  manilaDayRange,
   type AcademicPeriod,
 } from '../lib/academic-period';
 
@@ -209,5 +210,17 @@ describe('isCurrentPeriodGrade', () => {
   it('rows missing quarter or school year stay visible', () => {
     expect(isCurrentPeriodGrade(g(null, 'Grade 8'), q2)).toBe(true);
     expect(isCurrentPeriodGrade(g(2, 'Grade 8', null), q2)).toBe(true);
+  });
+});
+
+describe('manilaDayRange', () => {
+  it('is the Manila calendar day whatever the server timezone (Vercel runs on UTC)', () => {
+    // 7:30 AM Manila on Dec 3 = 23:30 UTC on Dec 2
+    const timeIn = new Date('2026-12-02T23:30:00Z');
+    const timeOut = new Date('2026-12-03T08:00:00Z'); // 4:00 PM Manila, same school day
+    const range = manilaDayRange(timeIn);
+    expect(range).toEqual({ start: '2026-12-02T16:00:00.000Z', end: '2026-12-03T15:59:59.999Z' });
+    expect(manilaDayRange(timeOut)).toEqual(range);
+    expect(timeIn.toISOString() >= range.start && timeOut.toISOString() <= range.end).toBe(true);
   });
 });

@@ -67,9 +67,8 @@ export async function POST(request: Request) {
         } catch (_) {}
         return NextResponse.json({
           success: true,
-          message: 'RFID queued for assignment',
+          message: 'Card scanned for assignment',
           assignment_mode: true,
-          rfid: rfidNorm,
         }, { headers: CORS });
       }
 
@@ -107,7 +106,7 @@ export async function POST(request: Request) {
       return NextResponse.json({
         success: false,
         error: 'unknown_tag',
-        message: `RFID ${rfidNorm} is not registered`,
+        message: 'This card is not registered',
         strikes,
         three_strike_alert: strikes >= 3,
       }, { status: 404, headers: CORS });

@@ -8,6 +8,7 @@ const DEFAULT_ADDRESS = { ...EMPTY_ADDRESS, province: 'Cavite', city: 'Trece Mar
 import type React from 'react';
 
 import { SchoolMap } from '@/components/SchoolMap';
+import { LegalLinks } from '@/components/LegalLinks';
 import { TermsPrivacyModal } from '@/components/TermsPrivacyModal';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -43,6 +44,8 @@ import Image from 'next/image';
 import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
 import { latestBirthYear } from '@/lib/person';
+import { GRADE_LEVELS } from '@/lib/grade-levels';
+import { lrnError, lrnRequired } from '@/lib/lrn';
 import { useUser } from './context/user-context';
 
 export default function HomePage() {
@@ -94,15 +97,21 @@ export default function HomePage() {
     lastName: '',
     middleName: '',
     dateOfBirth: '',
+    gender: '',
     suffix: '',
     permanentAddress: DEFAULT_ADDRESS,
     currentAddress: DEFAULT_ADDRESS,
     currentSameAsPermanent: false,
     lrn: '',
-    parentName: '',
+    guardianLastName: '',
+    guardianFirstName: '',
+    guardianMiddleName: '',
+    guardianSuffix: '',
     parentEmail: '',
     emailAddress: '',
     guardianPhone: '+63',
+    guardianSameHousehold: true,
+    guardianAddress: DEFAULT_ADDRESS,
     intendedGradeLevel: '',
     previousSchool: '',
     enrollmentType: 'new',
@@ -112,24 +121,16 @@ export default function HomePage() {
 
   const ENROLLMENT_TYPE_OPTIONS = [
     { value: 'new', label: 'New Student' },
-    { value: 'returning', label: 'Returning Student' },
+    { value: 'returning', label: 'Continuing Student (enrolled here last school year)' },
     { value: 'transferee', label: 'Transferee' },
-    { value: 'returnee', label: 'Returnee' },
+    { value: 'returnee', label: 'Returnee / Balik-Aral (stopped schooling, now coming back)' },
     { value: 'repeater', label: 'Repeater' },
   ];
   const needsPreviousSchool =
     admissionForm.enrollmentType === 'transferee' ||
     admissionForm.enrollmentType === 'returnee';
 
-  const GRADE_6_AND_BELOW = [
-    'kindergarten',
-    'grade1',
-    'grade2',
-    'grade3',
-    'grade4',
-    'grade5',
-    'grade6',
-  ];
+  const GRADE_6_AND_BELOW = GRADE_LEVELS.slice(0, 7); // Kinder … Grade 6
   const needsParentEmail = GRADE_6_AND_BELOW.includes(
     admissionForm.intendedGradeLevel
   );
@@ -196,11 +197,18 @@ export default function HomePage() {
   const handleAdmissionSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const missing = [
-      ...(/^\d{12}$/.test(admissionForm.lrn) ? [] : ['LRN (12 digits)']),
+      ...(admissionForm.gender ? [] : ['Sex']),
+      ...(lrnError(admissionForm.lrn, admissionForm.intendedGradeLevel) ? ['LRN (12 digits)'] : []),
       ...missingAddressFields(admissionForm.permanentAddress).map((f) => `Permanent ${f}`),
       ...(admissionForm.currentSameAsPermanent
         ? []
         : missingAddressFields(admissionForm.currentAddress).map((f) => `Current ${f}`)),
+      ...(admissionForm.guardianLastName.trim() ? [] : ['Guardian Last Name']),
+      ...(admissionForm.guardianFirstName.trim() ? [] : ['Guardian First Name']),
+      ...(needsPreviousSchool && !admissionForm.previousSchool.trim() ? ['Previous School'] : []),
+      ...(admissionForm.guardianSameHousehold
+        ? []
+        : missingAddressFields(admissionForm.guardianAddress).map((f) => `Guardian ${f}`)),
     ];
     if (missing.length) {
       showAlert({ message: `Please complete: ${missing.join(', ')}`, type: 'warning' });
@@ -219,13 +227,26 @@ export default function HomePage() {
           last_name: admissionForm.lastName,
           middle_name: admissionForm.middleName || null,
           date_of_birth: admissionForm.dateOfBirth,
+          gender: admissionForm.gender,
           suffix: admissionForm.suffix || null,
           permanent_address: admissionForm.permanentAddress,
           current_address: admissionForm.currentSameAsPermanent
             ? admissionForm.permanentAddress
             : admissionForm.currentAddress,
           lrn: admissionForm.lrn,
-          parent_name: admissionForm.parentName,
+          // One stored name ("First Middle Last Suffix"), entered as separate parts
+          parent_name: [
+            admissionForm.guardianFirstName,
+            admissionForm.guardianMiddleName,
+            admissionForm.guardianLastName,
+            admissionForm.guardianSuffix,
+          ].map((part) => part.trim()).filter(Boolean).join(' '),
+          // "Same household" = where the child currently lives
+          guardian_address: admissionForm.guardianSameHousehold
+            ? admissionForm.currentSameAsPermanent
+              ? admissionForm.permanentAddress
+              : admissionForm.currentAddress
+            : admissionForm.guardianAddress,
           parent_email: admissionForm.parentEmail || null,
           email_address: admissionForm.emailAddress,
           phone_number: admissionForm.guardianPhone,
@@ -249,15 +270,21 @@ export default function HomePage() {
           lastName: '',
           middleName: '',
           dateOfBirth: '',
+          gender: '',
           suffix: '',
           permanentAddress: DEFAULT_ADDRESS,
           currentAddress: DEFAULT_ADDRESS,
           currentSameAsPermanent: false,
           lrn: '',
-          parentName: '',
+          guardianLastName: '',
+          guardianFirstName: '',
+          guardianMiddleName: '',
+          guardianSuffix: '',
           parentEmail: '',
           emailAddress: '',
           guardianPhone: '+63',
+          guardianSameHousehold: true,
+          guardianAddress: DEFAULT_ADDRESS,
           intendedGradeLevel: '',
           previousSchool: '',
           enrollmentType: 'new',
@@ -831,8 +858,12 @@ export default function HomePage() {
                         def: 'A student moving in from another school, currently enrolled in the same grade level they are applying for.',
                       },
                       {
-                        term: 'Returnee',
-                        def: 'A former student of this school who is re-enrolling after an absence.',
+                        term: 'Continuing Student',
+                        def: 'A student who was enrolled at this school last school year and is enrolling again for the next one.',
+                      },
+                      {
+                        term: 'Returnee / Balik-Aral',
+                        def: 'A learner who stopped going to school for a school year or more and is now coming back. We ask for the last school attended.',
                       },
                       {
                         term: 'Repeater',
@@ -915,204 +946,6 @@ export default function HomePage() {
                       onSubmit={handleAdmissionSubmit}
                       className="space-y-5"
                     >
-                      <div className="grid grid-cols-1 sm:grid-cols-[1fr_1fr_1fr_110px] gap-5">
-                        <div className="space-y-1.5">
-                          <Label
-                            htmlFor="firstName"
-                            className="text-sm font-medium text-gray-700"
-                            required
-                          >
-                            First Name
-                          </Label>
-                          <Input
-                            id="firstName"
-                            value={admissionForm.firstName}
-                            placeholder="First name"
-                            onChange={(e) =>
-                              setAdmissionForm({
-                                ...admissionForm,
-                                firstName: e.target.value,
-                              })
-                            }
-                            required
-                            disabled={isSubmittingAdmission}
-                            className="h-11 bg-white border-gray-200"
-                          />
-                        </div>
-                        <div className="space-y-1.5">
-                          <Label
-                            htmlFor="middleName"
-                            className="text-sm font-medium text-gray-700"
-                          >
-                            Middle Initial
-                          </Label>
-                          <Input
-                            id="middleName"
-                            value={admissionForm.middleName}
-                            maxLength={3}
-                            placeholder="e.g., D"
-                            onChange={(e) =>
-                              setAdmissionForm({
-                                ...admissionForm,
-                                middleName: e.target.value,
-                              })
-                            }
-                            disabled={isSubmittingAdmission}
-                            className="h-11 bg-white border-gray-200"
-                          />
-                        </div>
-                        <div className="space-y-1.5">
-                          <Label
-                            htmlFor="lastName"
-                            className="text-sm font-medium text-gray-700"
-                            required
-                          >
-                            Last Name
-                          </Label>
-                          <Input
-                            id="lastName"
-                            value={admissionForm.lastName}
-                            placeholder="Last name"
-                            onChange={(e) =>
-                              setAdmissionForm({
-                                ...admissionForm,
-                                lastName: e.target.value,
-                              })
-                            }
-                            required
-                            disabled={isSubmittingAdmission}
-                            className="h-11 bg-white border-gray-200"
-                          />
-                        </div>
-                        <div className="space-y-1.5">
-                          <Label className="text-sm font-medium text-gray-700">
-                            Suffix
-                          </Label>
-                          <Select
-                            value={admissionForm.suffix || 'none'}
-                            onValueChange={(v) =>
-                              setAdmissionForm({
-                                ...admissionForm,
-                                suffix: v === 'none' ? '' : v,
-                              })
-                            }
-                            disabled={isSubmittingAdmission}
-                          >
-                            <SelectTrigger className="h-11 bg-white border-gray-200">
-                              <SelectValue placeholder="None" />
-                            </SelectTrigger>
-                            <SelectContent>
-                              <SelectItem value="none">None</SelectItem>
-                              {ADMISSION_SUFFIX_OPTIONS.map((s) => (
-                                <SelectItem key={s} value={s}>
-                                  {s}
-                                </SelectItem>
-                              ))}
-                            </SelectContent>
-                          </Select>
-                        </div>
-                      </div>
-
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
-                        <div className="space-y-1.5">
-                          <Label
-                            htmlFor="dateOfBirth"
-                            className="text-sm font-medium text-gray-700"
-                            required
-                          >
-                            Date of Birth
-                          </Label>
-                          <Input
-                            id="dateOfBirth"
-                            type="date"
-                            value={admissionForm.dateOfBirth}
-                            onChange={(e) =>
-                              setAdmissionForm({
-                                ...admissionForm,
-                                dateOfBirth: e.target.value,
-                              })
-                            }
-                            required
-                            max={`${latestBirthYear()}-12-31`}
-                            title={`Applicants must be born in ${latestBirthYear()} or earlier`}
-                            disabled={isSubmittingAdmission}
-                            className="h-11 bg-white border-gray-200"
-                          />
-                        </div>
-                        <div className="space-y-1.5">
-                          <Label
-                            htmlFor="lrn"
-                            className="text-sm font-medium text-gray-700"
-                            required
-                          >
-                            LRN
-                          </Label>
-                          <Input
-                            id="lrn"
-                            value={admissionForm.lrn}
-                            placeholder="12-digit Learner Reference Number"
-                            maxLength={12}
-                            onChange={(e) =>
-                              setAdmissionForm({
-                                ...admissionForm,
-                                lrn: e.target.value.replace(/\D/g, ''),
-                              })
-                            }
-                            required
-                            minLength={12}
-                            pattern="\d{12}"
-                            title="12-digit LRN"
-                            disabled={isSubmittingAdmission}
-                            className="h-11 bg-white border-gray-200"
-                          />
-                        </div>
-                      </div>
-
-                      <fieldset className="space-y-3">
-                        <legend className="text-sm font-semibold text-gray-900">
-                          Permanent Address
-                        </legend>
-                        <AddressFields
-                          id="permanentAddress"
-                          value={admissionForm.permanentAddress}
-                          onChange={(v) =>
-                            setAdmissionForm({ ...admissionForm, permanentAddress: v })
-                          }
-                          disabled={isSubmittingAdmission}
-                        />
-                      </fieldset>
-
-                      <fieldset className="space-y-3">
-                        <legend className="text-sm font-semibold text-gray-900">
-                          Current Address
-                        </legend>
-                        <label className="flex items-center gap-2 text-sm text-gray-600 cursor-pointer select-none">
-                          <input
-                            type="checkbox"
-                            checked={admissionForm.currentSameAsPermanent}
-                            onChange={(e) =>
-                              setAdmissionForm({
-                                ...admissionForm,
-                                currentSameAsPermanent: e.target.checked,
-                              })
-                            }
-                            disabled={isSubmittingAdmission}
-                            className="rounded border-gray-300"
-                          />
-                          Same as permanent address
-                        </label>
-                        {!admissionForm.currentSameAsPermanent && (
-                          <AddressFields
-                            id="currentAddress"
-                            value={admissionForm.currentAddress}
-                            onChange={(v) =>
-                              setAdmissionForm({ ...admissionForm, currentAddress: v })
-                            }
-                            disabled={isSubmittingAdmission}
-                          />
-                        )}
-                      </fieldset>
-
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
                         <div className="space-y-1.5">
                           <Label
@@ -1136,12 +969,9 @@ export default function HomePage() {
                               <SelectValue placeholder="Select grade level" />
                             </SelectTrigger>
                             <SelectContent>
-                              <SelectItem value="kindergarten">
-                                Kindergarten
-                              </SelectItem>
-                              {Array.from({ length: 12 }, (_, i) => (
-                                <SelectItem key={i + 1} value={`grade${i + 1}`}>
-                                  Grade {i + 1}
+                              {GRADE_LEVELS.map((g) => (
+                                <SelectItem key={g} value={g}>
+                                  {g}
                                 </SelectItem>
                               ))}
                             </SelectContent>
@@ -1215,6 +1045,7 @@ export default function HomePage() {
                             <Label
                               htmlFor="previousSchool"
                               className="text-sm font-medium text-gray-700"
+                              required
                             >
                               Previous School
                             </Label>
@@ -1228,12 +1059,233 @@ export default function HomePage() {
                                   previousSchool: e.target.value,
                                 })
                               }
+                              required
                               disabled={isSubmittingAdmission}
                               className="h-11 bg-white border-gray-200"
                             />
                           </div>
                         )}
                       </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-[1fr_1fr_1fr_110px] gap-5">
+                        <div className="space-y-1.5">
+                          <Label
+                            htmlFor="lastName"
+                            className="text-sm font-medium text-gray-700"
+                            required
+                          >
+                            Last Name
+                          </Label>
+                          <Input
+                            id="lastName"
+                            value={admissionForm.lastName}
+                            placeholder="Last name"
+                            onChange={(e) =>
+                              setAdmissionForm({
+                                ...admissionForm,
+                                lastName: e.target.value,
+                              })
+                            }
+                            required
+                            disabled={isSubmittingAdmission}
+                            className="h-11 bg-white border-gray-200"
+                          />
+                        </div>
+                        <div className="space-y-1.5">
+                          <Label
+                            htmlFor="firstName"
+                            className="text-sm font-medium text-gray-700"
+                            required
+                          >
+                            First Name
+                          </Label>
+                          <Input
+                            id="firstName"
+                            value={admissionForm.firstName}
+                            placeholder="First name"
+                            onChange={(e) =>
+                              setAdmissionForm({
+                                ...admissionForm,
+                                firstName: e.target.value,
+                              })
+                            }
+                            required
+                            disabled={isSubmittingAdmission}
+                            className="h-11 bg-white border-gray-200"
+                          />
+                        </div>
+                        <div className="space-y-1.5">
+                          <Label
+                            htmlFor="middleName"
+                            className="text-sm font-medium text-gray-700"
+                          >
+                            Middle Initial
+                          </Label>
+                          <Input
+                            id="middleName"
+                            value={admissionForm.middleName}
+                            maxLength={3}
+                            placeholder="e.g., D"
+                            onChange={(e) =>
+                              setAdmissionForm({
+                                ...admissionForm,
+                                middleName: e.target.value,
+                              })
+                            }
+                            disabled={isSubmittingAdmission}
+                            className="h-11 bg-white border-gray-200"
+                          />
+                        </div>
+                        <div className="space-y-1.5">
+                          <Label className="text-sm font-medium text-gray-700">
+                            Suffix
+                          </Label>
+                          <Select
+                            value={admissionForm.suffix || 'none'}
+                            onValueChange={(v) =>
+                              setAdmissionForm({
+                                ...admissionForm,
+                                suffix: v === 'none' ? '' : v,
+                              })
+                            }
+                            disabled={isSubmittingAdmission}
+                          >
+                            <SelectTrigger className="h-11 bg-white border-gray-200">
+                              <SelectValue placeholder="None" />
+                            </SelectTrigger>
+                            <SelectContent>
+                              <SelectItem value="none">None</SelectItem>
+                              {ADMISSION_SUFFIX_OPTIONS.map((s) => (
+                                <SelectItem key={s} value={s}>
+                                  {s}
+                                </SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-5">
+                        <div className="space-y-1.5">
+                          <Label
+                            htmlFor="dateOfBirth"
+                            className="text-sm font-medium text-gray-700"
+                            required
+                          >
+                            Date of Birth
+                          </Label>
+                          <Input
+                            id="dateOfBirth"
+                            type="date"
+                            value={admissionForm.dateOfBirth}
+                            onChange={(e) =>
+                              setAdmissionForm({
+                                ...admissionForm,
+                                dateOfBirth: e.target.value,
+                              })
+                            }
+                            required
+                            max={`${latestBirthYear()}-12-31`}
+                            title={`Applicants must be born in ${latestBirthYear()} or earlier`}
+                            disabled={isSubmittingAdmission}
+                            className="h-11 bg-white border-gray-200"
+                          />
+                        </div>
+                        <div className="space-y-1.5">
+                          <Label
+                            htmlFor="gender"
+                            className="text-sm font-medium text-gray-700"
+                            required
+                          >
+                            Sex
+                          </Label>
+                          <Select
+                            value={admissionForm.gender}
+                            onValueChange={(v) => setAdmissionForm({ ...admissionForm, gender: v })}
+                            disabled={isSubmittingAdmission}
+                          >
+                            <SelectTrigger id="gender" className="h-11 bg-white border-gray-200">
+                              <SelectValue placeholder="Select" />
+                            </SelectTrigger>
+                            <SelectContent>
+                              <SelectItem value="Male">Male</SelectItem>
+                              <SelectItem value="Female">Female</SelectItem>
+                            </SelectContent>
+                          </Select>
+                        </div>
+                        <div className="space-y-1.5">
+                          <Label
+                            htmlFor="lrn"
+                            className="text-sm font-medium text-gray-700"
+                            required={lrnRequired(admissionForm.intendedGradeLevel)}
+                          >
+                            LRN{!lrnRequired(admissionForm.intendedGradeLevel) && ' (optional for Kinder)'}
+                          </Label>
+                          <Input
+                            id="lrn"
+                            value={admissionForm.lrn}
+                            placeholder="12-digit Learner Reference Number"
+                            maxLength={12}
+                            onChange={(e) =>
+                              setAdmissionForm({
+                                ...admissionForm,
+                                lrn: e.target.value.replace(/\D/g, ''),
+                              })
+                            }
+                            required={lrnRequired(admissionForm.intendedGradeLevel)}
+                            minLength={12}
+                            pattern="\d{12}"
+                            title="12-digit LRN"
+                            disabled={isSubmittingAdmission}
+                            className="h-11 bg-white border-gray-200"
+                          />
+                        </div>
+                      </div>
+
+                      <fieldset className="space-y-3">
+                        <legend className="text-sm font-semibold text-gray-900">
+                          Permanent Address
+                        </legend>
+                        <AddressFields
+                          id="permanentAddress"
+                          value={admissionForm.permanentAddress}
+                          onChange={(v) =>
+                            setAdmissionForm({ ...admissionForm, permanentAddress: v })
+                          }
+                          disabled={isSubmittingAdmission}
+                        />
+                      </fieldset>
+
+                      <fieldset className="space-y-3">
+                        <legend className="text-sm font-semibold text-gray-900">
+                          Current Address
+                        </legend>
+                        <label className="flex items-center gap-2 text-sm text-gray-600 cursor-pointer select-none">
+                          <input
+                            type="checkbox"
+                            checked={admissionForm.currentSameAsPermanent}
+                            onChange={(e) =>
+                              setAdmissionForm({
+                                ...admissionForm,
+                                currentSameAsPermanent: e.target.checked,
+                              })
+                            }
+                            disabled={isSubmittingAdmission}
+                            className="rounded border-gray-300"
+                          />
+                          Same as permanent address
+                        </label>
+                        {!admissionForm.currentSameAsPermanent && (
+                          <AddressFields
+                            id="currentAddress"
+                            value={admissionForm.currentAddress}
+                            onChange={(v) =>
+                              setAdmissionForm({ ...admissionForm, currentAddress: v })
+                            }
+                            disabled={isSubmittingAdmission}
+                          />
+                        )}
+                      </fieldset>
 
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
                         <div className="space-y-1.5">
@@ -1266,23 +1318,23 @@ export default function HomePage() {
                         <h4 className="font-bold text-gray-900 text-sm">
                           Guardian Information
                         </h4>
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
+                        <div className="grid grid-cols-1 sm:grid-cols-4 gap-5">
                           <div className="space-y-1.5">
                             <Label
-                              htmlFor="parentName"
+                              htmlFor="guardianLastName"
                               className="text-sm font-medium text-gray-700"
                               required
                             >
-                              Guardian Name
+                              Guardian Last Name
                             </Label>
                             <Input
-                              id="parentName"
-                              value={admissionForm.parentName}
-                              placeholder="Full name of parent or guardian"
+                              id="guardianLastName"
+                              value={admissionForm.guardianLastName}
+                              placeholder="e.g., Dela Cruz"
                               onChange={(e) =>
                                 setAdmissionForm({
                                   ...admissionForm,
-                                  parentName: e.target.value,
+                                  guardianLastName: e.target.value,
                                 })
                               }
                               required
@@ -1290,6 +1342,79 @@ export default function HomePage() {
                               className="h-11 bg-white border-gray-200"
                             />
                           </div>
+                          <div className="space-y-1.5">
+                            <Label
+                              htmlFor="guardianFirstName"
+                              className="text-sm font-medium text-gray-700"
+                              required
+                            >
+                              Guardian First Name
+                            </Label>
+                            <Input
+                              id="guardianFirstName"
+                              value={admissionForm.guardianFirstName}
+                              placeholder="e.g., Maria"
+                              onChange={(e) =>
+                                setAdmissionForm({
+                                  ...admissionForm,
+                                  guardianFirstName: e.target.value,
+                                })
+                              }
+                              required
+                              disabled={isSubmittingAdmission}
+                              className="h-11 bg-white border-gray-200"
+                            />
+                          </div>
+                          <div className="space-y-1.5">
+                            <Label
+                              htmlFor="guardianMiddleName"
+                              className="text-sm font-medium text-gray-700"
+                            >
+                              Middle Name
+                            </Label>
+                            <Input
+                              id="guardianMiddleName"
+                              value={admissionForm.guardianMiddleName}
+                              placeholder="Optional"
+                              onChange={(e) =>
+                                setAdmissionForm({
+                                  ...admissionForm,
+                                  guardianMiddleName: e.target.value,
+                                })
+                              }
+                              disabled={isSubmittingAdmission}
+                              className="h-11 bg-white border-gray-200"
+                            />
+                          </div>
+                          <div className="space-y-1.5">
+                            <Label className="text-sm font-medium text-gray-700">
+                              Suffix
+                            </Label>
+                            <Select
+                              value={admissionForm.guardianSuffix || 'none'}
+                              onValueChange={(v) =>
+                                setAdmissionForm({
+                                  ...admissionForm,
+                                  guardianSuffix: v === 'none' ? '' : v,
+                                })
+                              }
+                              disabled={isSubmittingAdmission}
+                            >
+                              <SelectTrigger className="h-11 bg-white border-gray-200" aria-label="Guardian suffix">
+                                <SelectValue placeholder="None" />
+                              </SelectTrigger>
+                              <SelectContent>
+                                <SelectItem value="none">None</SelectItem>
+                                {ADMISSION_SUFFIX_OPTIONS.map((s) => (
+                                  <SelectItem key={s} value={s}>
+                                    {s}
+                                  </SelectItem>
+                                ))}
+                              </SelectContent>
+                            </Select>
+                          </div>
+                        </div>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
                           <div className="space-y-1.5">
                             <Label
                               htmlFor="parentEmail"
@@ -1362,6 +1487,37 @@ export default function HomePage() {
                               )}
                           </div>
                         </div>
+
+                        <fieldset className="space-y-3">
+                          <legend className="text-sm font-semibold text-gray-900">
+                            Guardian Address
+                          </legend>
+                          <label className="flex items-center gap-2 text-sm text-gray-600 cursor-pointer select-none">
+                            <input
+                              type="checkbox"
+                              checked={admissionForm.guardianSameHousehold}
+                              onChange={(e) =>
+                                setAdmissionForm({
+                                  ...admissionForm,
+                                  guardianSameHousehold: e.target.checked,
+                                })
+                              }
+                              disabled={isSubmittingAdmission}
+                              className="rounded border-gray-300"
+                            />
+                            I live in the same household as my child
+                          </label>
+                          {!admissionForm.guardianSameHousehold && (
+                            <AddressFields
+                              id="guardianAddress"
+                              value={admissionForm.guardianAddress}
+                              onChange={(v) =>
+                                setAdmissionForm({ ...admissionForm, guardianAddress: v })
+                              }
+                              disabled={isSubmittingAdmission}
+                            />
+                          )}
+                        </fieldset>
                       </div>
 
                       <div className="space-y-1.5">
@@ -1423,11 +1579,7 @@ export default function HomePage() {
                         >
                           I have read and agree to the{' '}
                           <span className="text-red-700 font-medium">
-                            Terms of Service
-                          </span>{' '}
-                          and{' '}
-                          <span className="text-red-700 font-medium">
-                            Privacy Policy
+                            Terms of Service and Privacy Policy
                           </span>{' '}
                           of Sto. Niño de Praga Academy.
                         </label>
@@ -1594,20 +1746,9 @@ export default function HomePage() {
               </div>
             </div>
             <div className="flex flex-col sm:items-end gap-1">
-              <div className="flex items-center gap-4">
-                <Link
-                  href="/terms"
-                  className="text-xs text-gray-500 hover:text-gray-300 transition-colors"
-                >
-                  Terms of Service
-                </Link>
-                <Link
-                  href="/privacy"
-                  className="text-xs text-gray-500 hover:text-gray-300 transition-colors"
-                >
-                  Privacy Policy
-                </Link>
-              </div>
+              <p className="text-xs text-gray-500">
+                <LegalLinks className="hover:text-gray-300 transition-colors" />
+              </p>
               <p className="text-xs text-gray-600 text-center sm:text-right">
                 © {new Date().getFullYear()} {schoolContact.schoolName}. All
                 rights reserved.

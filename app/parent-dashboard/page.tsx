@@ -36,6 +36,7 @@ import { supabase } from '@/lib/supabaseClient';
 import { useAlert } from '@/lib/use-alert';
 import { useConfirm } from '@/lib/use-confirm';
 import {
+  BookOpen,
   Calendar,
   Camera,
   Clock,
@@ -56,6 +57,14 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
 import { SHS_STRANDS } from '@/lib/school-year';
+import { GRADE_LEVELS, gradeRank, highestGrade } from '@/lib/grade-levels';
+import { GradeLevelSelect } from '@/components/grade-level-select';
+import { NAME_FIELDS, nameCaseFields } from '@/lib/person';
+import { isValidLrn } from '@/lib/lrn';
+import { GenderSelect } from '@/components/gender-select';
+import { ScheduleOfClassesCard } from '@/components/schedule/schedule-of-classes';
+import { classSchedule } from '@/lib/timetable';
+import { ChildGradesCard } from './components/ChildGradesCard';
 import { ParentDashboard } from './components/ParentDashboard';
 
 interface Child {
@@ -79,7 +88,8 @@ export default function ParentDashboardPage() {
   const [isAddingChild, setIsAddingChild] = useState(false);
   const [showAddDialog, setShowAddDialog] = useState(false);
   const [studentNumber, setStudentNumber] = useState('');
-  const [relationshipType, setRelationshipType] = useState('parent');
+  const [relationshipType, setRelationshipType] = useState('guardian');
+  const [childPreview, setChildPreview] = useState<{ name: string; grade_level: string | null } | null>(null);
   const [addError, setAddError] = useState('');
   const [viewingChild, setViewingChild] = useState<Child | null>(null);
   const [enrollmentRequests, setEnrollmentRequests] = useState<any[]>([]);
@@ -275,7 +285,7 @@ export default function ParentDashboardPage() {
     if (confirmed) {
       localStorage.removeItem('parent');
       localStorage.removeItem('parentChildren');
-      await supabase.auth.signOut();
+      await supabase.auth.signOut({ scope: 'local' }); // this device only
       window.location.href = '/login';
     }
   };
@@ -325,7 +335,8 @@ export default function ParentDashboardPage() {
 
       // Reset form
       setStudentNumber('');
-      setRelationshipType('parent');
+      setRelationshipType('guardian');
+      setChildPreview(null);
       setShowAddDialog(false);
 
       // Refresh children list from database
@@ -341,6 +352,116 @@ export default function ParentDashboardPage() {
       setIsAddingChild(false);
     }
   };
+
+  // Step 1 of tagging: look up the LRN and show the child's (masked) name to confirm
+  const handleFindChild = async () => {
+    const lrn = studentNumber.trim();
+    if (!isValidLrn(lrn)) {
+      setAddError('Please enter the 12-digit LRN');
+      return;
+    }
+    setIsAddingChild(true);
+    setAddError('');
+    try {
+      const res = await fetch(`/api/parent/link-student?lrn=${lrn}`);
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.success) {
+        setAddError(data.error || 'No student found with this LRN');
+        return;
+      }
+      setChildPreview(data.student);
+    } catch {
+      setAddError('Failed to look up student. Please try again.');
+    } finally {
+      setIsAddingChild(false);
+    }
+  };
+
+  const closeAddDialog = () => {
+    setShowAddDialog(false);
+    setStudentNumber('');
+    setChildPreview(null);
+    setAddError('');
+  };
+
+  const addChildDialogContent = (
+    <DialogContent>
+      <DialogHeader>
+        <DialogTitle>Add Your Student</DialogTitle>
+        <DialogDescription>
+          {childPreview
+            ? 'Please confirm this is your child before linking.'
+            : "Enter your child's LRN to link them to your account."}
+        </DialogDescription>
+      </DialogHeader>
+      <div className="space-y-4 mt-4">
+        {childPreview ? (
+          <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3">
+            <p className="text-sm text-gray-600">Is this your child?</p>
+            <p className="text-lg font-semibold text-gray-900">{childPreview.name}</p>
+            {childPreview.grade_level && (
+              <p className="text-sm text-gray-600">{childPreview.grade_level}</p>
+            )}
+          </div>
+        ) : (
+          <>
+            <div>
+              <Label htmlFor="studentNumber">LRN</Label>
+              <Input
+                id="studentNumber"
+                placeholder="12-digit LRN"
+                inputMode="numeric"
+                maxLength={12}
+                value={studentNumber}
+                onChange={(e) => setStudentNumber(e.target.value.replace(/\D/g, ''))}
+                disabled={isAddingChild}
+              />
+            </div>
+            <div>
+              <Label>Relationship</Label>
+              <Select value={relationshipType} onValueChange={setRelationshipType} disabled={isAddingChild}>
+                <SelectTrigger>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="guardian">Guardian</SelectItem>
+                  <SelectItem value="mother">Mother</SelectItem>
+                  <SelectItem value="father">Father</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+          </>
+        )}
+        {addError && (
+          <div className="bg-red-50 border border-red-200 text-red-800 px-4 py-3 rounded text-sm">
+            {addError}
+          </div>
+        )}
+        <div className="flex gap-2">
+          <Button
+            onClick={childPreview ? handleAddChild : handleFindChild}
+            disabled={isAddingChild}
+            className="flex-1 bg-primary hover:bg-primary/90"
+          >
+            {isAddingChild
+              ? childPreview ? 'Adding...' : 'Searching...'
+              : childPreview ? 'Yes, add my child' : 'Find Student'}
+          </Button>
+          <Button
+            variant="outline"
+            onClick={() => {
+              if (!childPreview) return closeAddDialog();
+              setChildPreview(null);
+              setAddError('');
+            }}
+            disabled={isAddingChild}
+          >
+            {childPreview ? 'Back' : 'Cancel'}
+          </Button>
+        </div>
+      </div>
+    </DialogContent>
+  );
 
   const currentSchoolYear = (() => {
     const now = new Date();
@@ -385,6 +506,17 @@ export default function ParentDashboardPage() {
       setEnrollmentLoading(false);
     }
   };
+
+  // A child's current grade: their record's grade or any approved enrollment, whichever is higher
+  const childCurrentGrade = (childId: string) =>
+    childId
+      ? highestGrade([
+          children.find((c) => String(c.id) === childId)?.grade_level,
+          ...enrollmentRequests
+            .filter((r: any) => String(r.student_id) === childId && r.status === 'approved')
+            .map((r: any) => r.grade_level),
+        ])
+      : null;
 
   const handleEnrollSubmit = async () => {
     if (!enrollingChild || !enrollGradeLevel) {
@@ -494,6 +626,7 @@ export default function ParentDashboardPage() {
           { key: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
           { key: 'children', label: 'My Students', icon: User },
           { key: 'enrollment', label: 'Enrollment', icon: GraduationCap },
+          { key: 'grades', label: 'Grades', icon: BookOpen },
           { key: 'attendance', label: 'Attendance', icon: Clock },
           { key: 'schedule', label: 'Schedule', icon: Calendar },
           { key: 'profile', label: 'My Profile', icon: Home },
@@ -613,75 +746,14 @@ export default function ParentDashboardPage() {
                 </CardDescription>
               </CardHeader>
               <CardContent className="space-y-4">
-                <Dialog open={showAddDialog} onOpenChange={setShowAddDialog}>
+                <Dialog open={showAddDialog} onOpenChange={(o) => (o ? setShowAddDialog(true) : closeAddDialog())}>
                   <DialogTrigger asChild>
                     <Button className="w-full bg-red-800 hover:bg-red-700">
                       <UserPlus className="w-4 h-4 mr-2" />
                       Add Your Child
                     </Button>
                   </DialogTrigger>
-                  <DialogContent>
-                    <DialogHeader>
-                      <DialogTitle>Add Your Student</DialogTitle>
-                      <DialogDescription>
-                        Enter the student number to link them to your account.
-                      </DialogDescription>
-                    </DialogHeader>
-                    <div className="space-y-4 mt-4">
-                      <div>
-                        <Label htmlFor="studentNumber">LRN</Label>
-                        <Input
-                          id="studentNumber"
-                          placeholder="12-digit LRN"
-                          value={studentNumber}
-                          onChange={(e) => setStudentNumber(e.target.value)}
-                          disabled={isAddingChild}
-                        />
-                      </div>
-                      <div>
-                        <Label htmlFor="relationship">Relationship</Label>
-                        <Select
-                          value={relationshipType}
-                          onValueChange={setRelationshipType}
-                          disabled={isAddingChild}
-                        >
-                          <SelectTrigger>
-                            <SelectValue />
-                          </SelectTrigger>
-                          <SelectContent>
-                            <SelectItem value="guardian">Guardian</SelectItem>
-                            <SelectItem value="mother">Mother</SelectItem>
-                            <SelectItem value="father">Father</SelectItem>
-                          </SelectContent>
-                        </Select>
-                      </div>
-                      {addError && (
-                        <div className="bg-red-50 border border-red-200 text-red-800 px-4 py-3 rounded">
-                          {addError}
-                        </div>
-                      )}
-                      <div className="flex gap-2">
-                        <Button
-                          onClick={handleAddChild}
-                          disabled={isAddingChild}
-                          className="flex-1 bg-red-800 hover:bg-red-700"
-                        >
-                          {isAddingChild ? 'Adding...' : 'Add Student'}
-                        </Button>
-                        <Button
-                          variant="outline"
-                          onClick={() => {
-                            setShowAddDialog(false);
-                            setStudentNumber('');
-                            setAddError('');
-                          }}
-                          disabled={isAddingChild}
-                        >
-                          Cancel
-                        </Button>
-                      </div>
-                    </div>
-                  </DialogContent>
+                  {addChildDialogContent}
                 </Dialog>
               </CardContent>
             </Card>
@@ -717,81 +789,15 @@ export default function ParentDashboardPage() {
             </span>
             <div className="ml-auto flex items-center gap-2">
               <RefreshButton />
-              <Dialog open={showAddDialog} onOpenChange={setShowAddDialog}>
-                <DialogTrigger asChild>
-                  <Button
-                    size="sm"
-                    className="bg-primary hover:bg-primary/90 text-white"
-                  >
-                    <UserPlus className="w-3.5 h-3.5 mr-1.5" />
-                    Add Student
-                  </Button>
-                </DialogTrigger>
-                <DialogContent>
-                  <DialogHeader>
-                    <DialogTitle>Add Your Student</DialogTitle>
-                    <DialogDescription>
-                      Enter the student number to link them to your account.
-                    </DialogDescription>
-                  </DialogHeader>
-                  <div className="space-y-4 mt-4">
-                    <div>
-                      <Label htmlFor="studentNumberMobile">
-                        LRN
-                      </Label>
-                      <Input
-                        id="studentNumberMobile"
-                        placeholder="12-digit LRN"
-                        value={studentNumber}
-                        onChange={(e) => setStudentNumber(e.target.value)}
-                        disabled={isAddingChild}
-                      />
-                    </div>
-                    <div>
-                      <Label>Relationship</Label>
-                      <Select
-                        value={relationshipType}
-                        onValueChange={setRelationshipType}
-                        disabled={isAddingChild}
-                      >
-                        <SelectTrigger>
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value="guardian">Guardian</SelectItem>
-                          <SelectItem value="mother">Mother</SelectItem>
-                          <SelectItem value="father">Father</SelectItem>
-                        </SelectContent>
-                      </Select>
-                    </div>
-                    {addError && (
-                      <div className="bg-red-50 border border-red-200 text-red-800 px-4 py-3 rounded text-sm">
-                        {addError}
-                      </div>
-                    )}
-                    <div className="flex gap-2">
-                      <Button
-                        onClick={handleAddChild}
-                        disabled={isAddingChild}
-                        className="flex-1 bg-primary hover:bg-primary/90"
-                      >
-                        {isAddingChild ? 'Adding...' : 'Add Student'}
-                      </Button>
-                      <Button
-                        variant="outline"
-                        onClick={() => {
-                          setShowAddDialog(false);
-                          setStudentNumber('');
-                          setAddError('');
-                        }}
-                        disabled={isAddingChild}
-                      >
-                        Cancel
-                      </Button>
-                    </div>
-                  </div>
-                </DialogContent>
-              </Dialog>
+              {/* Opens the single dialog rendered in the desktop bar (it portals, so it shows on mobile too) */}
+              <Button
+                size="sm"
+                className="bg-primary hover:bg-primary/90 text-white"
+                onClick={() => setShowAddDialog(true)}
+              >
+                <UserPlus className="w-3.5 h-3.5 mr-1.5" />
+                Add Student
+              </Button>
             </div>
           </div>
 
@@ -801,7 +807,7 @@ export default function ParentDashboardPage() {
               Guardian Portal
             </span>
             <RefreshButton />
-            <Dialog open={showAddDialog} onOpenChange={setShowAddDialog}>
+            <Dialog open={showAddDialog} onOpenChange={(o) => (o ? setShowAddDialog(true) : closeAddDialog())}>
               <DialogTrigger asChild>
                 <Button
                   size="sm"
@@ -811,68 +817,7 @@ export default function ParentDashboardPage() {
                   Add Student
                 </Button>
               </DialogTrigger>
-              <DialogContent>
-                <DialogHeader>
-                  <DialogTitle>Add Your Student</DialogTitle>
-                  <DialogDescription>
-                    Enter the student number to link them to your account.
-                  </DialogDescription>
-                </DialogHeader>
-                <div className="space-y-4 mt-4">
-                  <div>
-                    <Label htmlFor="studentNumber">LRN</Label>
-                    <Input
-                      id="studentNumber"
-                      placeholder="12-digit LRN"
-                      value={studentNumber}
-                      onChange={(e) => setStudentNumber(e.target.value)}
-                      disabled={isAddingChild}
-                    />
-                  </div>
-                  <div>
-                    <Label>Relationship</Label>
-                    <Select
-                      value={relationshipType}
-                      onValueChange={setRelationshipType}
-                      disabled={isAddingChild}
-                    >
-                      <SelectTrigger>
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="guardian">Guardian</SelectItem>
-                        <SelectItem value="mother">Mother</SelectItem>
-                        <SelectItem value="father">Father</SelectItem>
-                      </SelectContent>
-                    </Select>
-                  </div>
-                  {addError && (
-                    <div className="bg-red-50 border border-red-200 text-red-800 px-4 py-3 rounded text-sm">
-                      {addError}
-                    </div>
-                  )}
-                  <div className="flex gap-2">
-                    <Button
-                      onClick={handleAddChild}
-                      disabled={isAddingChild}
-                      className="flex-1 bg-primary hover:bg-primary/90"
-                    >
-                      {isAddingChild ? 'Adding...' : 'Add Student'}
-                    </Button>
-                    <Button
-                      variant="outline"
-                      onClick={() => {
-                        setShowAddDialog(false);
-                        setStudentNumber('');
-                        setAddError('');
-                      }}
-                      disabled={isAddingChild}
-                    >
-                      Cancel
-                    </Button>
-                  </div>
-                </div>
-              </DialogContent>
+              {addChildDialogContent}
             </Dialog>
           </div>
 
@@ -883,7 +828,7 @@ export default function ParentDashboardPage() {
               <div className="space-y-6">
                 <div>
                   <h2 className="text-2xl font-bold text-gray-900 mb-2">
-                    Welcome, {parent.name || parent.email || 'Guardian'}!
+                    Welcome, {parentName}!
                   </h2>
                   <p className="text-gray-600">
                     Monitor your children's academic progress and school
@@ -959,77 +904,7 @@ export default function ParentDashboardPage() {
                       </div>
                     </div>
 
-                    <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-                      {/* Grades Card */}
-                      <Card>
-                        <CardHeader>
-                          <CardTitle className="text-red-800">Grades</CardTitle>
-                          <CardDescription>
-                            Academic performance by subject
-                          </CardDescription>
-                        </CardHeader>
-                        <CardContent>
-                          {(childGrades[String(viewingChild.id)] || []).length >
-                          0 ? (
-                            <div className="overflow-x-auto">
-                              <table className="w-full text-sm">
-                                <thead>
-                                  <tr className="border-b bg-gray-50">
-                                    <th className="text-left py-2.5 px-3 text-gray-600 font-semibold">
-                                      Subject
-                                    </th>
-                                    <th className="text-center py-2.5 px-3 text-gray-600 font-semibold">
-                                      Quarter
-                                    </th>
-                                    <th className="text-center py-2.5 px-3 text-gray-600 font-semibold">
-                                      Grade
-                                    </th>
-                                    <th className="text-center py-2.5 px-3 text-gray-600 font-semibold">
-                                      Status
-                                    </th>
-                                  </tr>
-                                </thead>
-                                <tbody>
-                                  {(
-                                    childGrades[String(viewingChild.id)] || []
-                                  ).map((g: any, idx: number) => (
-                                    <tr
-                                      key={idx}
-                                      className="border-b last:border-0 hover:bg-gray-50"
-                                    >
-                                      <td className="py-2.5 px-3 font-medium">
-                                        {g.subject}
-                                      </td>
-                                      <td className="text-center py-2.5 px-3 text-gray-500">
-                                        Q{g.quarter || '-'}
-                                      </td>
-                                      <td className="text-center py-2.5 px-3">
-                                        <span
-                                          className={`font-bold ${Number(g.grade) >= 75 ? 'text-green-600' : 'text-red-600'}`}
-                                        >
-                                          {g.grade}
-                                        </span>
-                                      </td>
-                                      <td className="text-center py-2.5 px-3">
-                                        <span
-                                          className={`text-xs px-2 py-0.5 rounded-full ${g.status === 'approved' ? 'bg-green-100 text-green-700' : g.status === 'pending' ? 'bg-yellow-100 text-yellow-700' : 'bg-gray-100 text-gray-600'}`}
-                                        >
-                                          {g.status || 'N/A'}
-                                        </span>
-                                      </td>
-                                    </tr>
-                                  ))}
-                                </tbody>
-                              </table>
-                            </div>
-                          ) : (
-                            <div className="text-center py-8 text-gray-400">
-                              <p>No grades available yet.</p>
-                            </div>
-                          )}
-                        </CardContent>
-                      </Card>
-
+                    <div className="grid grid-cols-1 gap-6">
                       {/* Attendance Card */}
                       <Card>
                         <CardHeader>
@@ -1194,7 +1069,11 @@ export default function ParentDashboardPage() {
                         <Label required>Select Child</Label>
                         <Select
                           value={enrollingChild}
-                          onValueChange={setEnrollingChild}
+                          onValueChange={(id) => {
+                            setEnrollingChild(id);
+                            // a grade picked for another child may be below this one's grade
+                            if (gradeRank(enrollGradeLevel) < gradeRank(childCurrentGrade(id))) setEnrollGradeLevel('');
+                          }}
                         >
                           <SelectTrigger>
                             <SelectValue placeholder="Choose a student" />
@@ -1214,37 +1093,14 @@ export default function ParentDashboardPage() {
 
                       <div className="space-y-2">
                         <Label required>Grade Level</Label>
-                        <Select
+                        <GradeLevelSelect
                           value={enrollGradeLevel}
-                          onValueChange={(v) => {
+                          onChange={(v) => {
                             setEnrollGradeLevel(v);
                             setEnrollStrand('');
                           }}
-                        >
-                          <SelectTrigger>
-                            <SelectValue placeholder="Select grade level" />
-                          </SelectTrigger>
-                          <SelectContent>
-                            {[
-                              'Grade 1',
-                              'Grade 2',
-                              'Grade 3',
-                              'Grade 4',
-                              'Grade 5',
-                              'Grade 6',
-                              'Grade 7',
-                              'Grade 8',
-                              'Grade 9',
-                              'Grade 10',
-                              'Grade 11',
-                              'Grade 12',
-                            ].map((g) => (
-                              <SelectItem key={g} value={g}>
-                                {g}
-                              </SelectItem>
-                            ))}
-                          </SelectContent>
-                        </Select>
+                          currentGrade={childCurrentGrade(enrollingChild)}
+                        />
                       </div>
 
                       <div className="space-y-2">
@@ -1258,9 +1114,9 @@ export default function ParentDashboardPage() {
                           </SelectTrigger>
                           <SelectContent>
                             <SelectItem value="new">New Student</SelectItem>
-                            <SelectItem value="returning">Returning Student</SelectItem>
+                            <SelectItem value="returning">Continuing Student (enrolled here last school year)</SelectItem>
                             <SelectItem value="transferee">Transferee</SelectItem>
-                            <SelectItem value="returnee">Returnee</SelectItem>
+                            <SelectItem value="returnee">Returnee / Balik-Aral (stopped schooling, now coming back)</SelectItem>
                             <SelectItem value="repeater">Repeater</SelectItem>
                           </SelectContent>
                         </Select>
@@ -1388,6 +1244,28 @@ export default function ParentDashboardPage() {
             )}
 
             {/* Attendance */}
+            {activeTab === 'grades' && (
+              <div className="space-y-4">
+                <div>
+                  <h2 className="text-2xl font-bold text-gray-900">Grades</h2>
+                  <p className="text-sm text-gray-500 mt-0.5">
+                    Approved grades for each child. Pick a school year to see past grades, or a quarter to see one grading period.
+                  </p>
+                </div>
+                {children.length === 0 ? (
+                  <p className="text-center py-12 text-gray-400">No students linked to your account yet.</p>
+                ) : (
+                  children.map((child) => (
+                    <ChildGradesCard
+                      key={child.id}
+                      title={`${child.name}${child.grade_level ? ` · ${child.grade_level}` : ''}`}
+                      grades={childGrades[String(child.id)] || []}
+                    />
+                  ))
+                )}
+              </div>
+            )}
+
             {activeTab === 'attendance' && (
               <div className="space-y-4">
                 <div>
@@ -1466,200 +1344,44 @@ export default function ParentDashboardPage() {
 
             {/* Schedule */}
             {activeTab === 'schedule' && (
-              <div className="space-y-5">
+              <div className="space-y-4">
                 <div>
-                  <h2 className="text-2xl font-bold text-gray-900">
-                    Weekly Schedule
-                  </h2>
-                  <p className="text-sm text-gray-500 mt-0.5">
-                    Class times per day for each student.
-                  </p>
+                  <h2 className="text-2xl font-bold text-gray-900">Schedule</h2>
+                  <p className="text-sm text-gray-500 mt-0.5">Each child&apos;s classes for the week.</p>
                 </div>
-
-                {classesLoading ? (
-                  <div className="flex justify-center py-20">
-                    <div className="animate-spin rounded-full h-10 w-10 border-4 border-gray-900 border-t-transparent" />
-                  </div>
+                {children.length === 0 ? (
+                  <p className="text-center py-12 text-gray-400">No students linked to your account yet.</p>
                 ) : (
-                  <div className="space-y-5">
-                    {children.map((child) => {
-                      const childId = String(child.id);
-                      const classes = childClasses[childId] || [];
-
-                      const DAY_ORDER = ['M', 'T', 'W', 'Th', 'F'];
-                      const DAY_LABELS: Record<string, string> = {
-                        M: 'Monday',
-                        T: 'Tuesday',
-                        W: 'Wednesday',
-                        Th: 'Thursday',
-                        F: 'Friday',
-                      };
-
-                      const scheduleByDay: Record<
-                        string,
-                        {
-                          className: string;
-                          start: string;
-                          end: string;
-                          room: string;
-                          teacher: string;
-                        }[]
-                      > = {};
-                      DAY_ORDER.forEach((d) => {
-                        scheduleByDay[d] = [];
-                      });
-
-                      const unscheduled: string[] = [];
-
-                      for (const cls of classes) {
-                        if (!cls.schedule) {
-                          unscheduled.push(cls.className);
-                          continue;
-                        }
-                        try {
-                          const entries: {
-                            day: string;
-                            start: string;
-                            end: string;
-                          }[] =
-                            typeof cls.schedule === 'string'
-                              ? JSON.parse(cls.schedule)
-                              : cls.schedule;
-                          if (!entries.length) {
-                            unscheduled.push(cls.className);
-                            continue;
-                          }
-                          for (const e of entries) {
-                            if (scheduleByDay[e.day]) {
-                              scheduleByDay[e.day].push({
-                                className: cls.className,
-                                start: e.start,
-                                end: e.end,
-                                room: cls.room || '',
-                                teacher:
-                                  cls.teacher !== 'TBD'
-                                    ? cls.teacher || ''
-                                    : '',
-                              });
-                            }
-                          }
-                        } catch {
-                          unscheduled.push(cls.className);
-                        }
-                      }
-
-                      DAY_ORDER.forEach((d) =>
-                        scheduleByDay[d].sort((a, b) =>
-                          a.start.localeCompare(b.start)
-                        )
-                      );
-
-                      const fmt = (t: string) => {
-                        const [h, m] = t.split(':').map(Number);
-                        const suffix = h < 12 ? 'AM' : 'PM';
-                        const hour = h % 12 || 12;
-                        return m === 0
-                          ? `${hour} ${suffix}`
-                          : `${hour}:${String(m).padStart(2, '0')} ${suffix}`;
-                      };
-
-                      const activeDays = DAY_ORDER.filter(
-                        (d) => scheduleByDay[d].length > 0
-                      );
-                      const hasAnySchedule = activeDays.length > 0;
-
-                      return (
-                        <div
-                          key={child.id}
-                          className="bg-white rounded-xl border border-gray-200 shadow-sm overflow-hidden"
-                        >
-                          {/* Child header */}
-                          <div className="px-5 py-4 border-b border-gray-100 flex items-center gap-3">
-                            <div className="w-8 h-8 rounded-full bg-gray-100 flex items-center justify-center flex-shrink-0">
-                              <span className="text-xs font-bold text-gray-600">
-                                {child.name?.charAt(0).toUpperCase()}
-                              </span>
-                            </div>
-                            <div>
-                              <p className="text-sm font-semibold text-gray-900">
-                                {child.name}
-                              </p>
-                              <p className="text-xs text-gray-400">
-                                {child.grade_level || 'N/A'} —{' '}
-                                {child.section || 'N/A'}
-                              </p>
-                            </div>
-                          </div>
-
-                          {classes.length === 0 ? (
-                            <div className="text-center py-10 text-gray-400">
-                              <GraduationCap className="w-10 h-10 mx-auto mb-2 text-gray-300" />
-                              <p className="text-sm">
-                                No classes enrolled yet.
-                              </p>
-                            </div>
-                          ) : !hasAnySchedule ? (
-                            <div className="px-5 py-8 text-center text-gray-400">
-                              <Clock className="w-10 h-10 mx-auto mb-2 text-gray-300" />
-                              <p className="text-sm">
-                                No schedule set for these classes yet.
-                              </p>
-                              {unscheduled.length > 0 && (
-                                <p className="text-xs text-gray-300 mt-1">
-                                  {unscheduled.join(', ')}
-                                </p>
-                              )}
-                            </div>
-                          ) : (
-                            <div className="divide-y divide-gray-100">
-                              {activeDays.map((day) => (
-                                <div key={day} className="px-5 py-4">
-                                  <p className="text-[11px] font-bold text-gray-400 uppercase tracking-wider mb-2.5">
-                                    {DAY_LABELS[day]}
-                                  </p>
-                                  <div className="space-y-2">
-                                    {scheduleByDay[day].map((entry, i) => (
-                                      <div
-                                        key={i}
-                                        className="flex items-center gap-3 bg-gray-50 rounded-lg px-3 py-2.5"
-                                      >
-                                        <div className="text-xs font-mono text-gray-500 w-28 shrink-0">
-                                          {fmt(entry.start)} – {fmt(entry.end)}
-                                        </div>
-                                        <div className="flex-1 min-w-0">
-                                          <p className="text-sm font-medium text-gray-900">
-                                            {entry.className}
-                                          </p>
-                                          <div className="flex gap-3 text-xs text-gray-400 mt-0.5">
-                                            {entry.room && (
-                                              <span>Room {entry.room}</span>
-                                            )}
-                                            {entry.teacher && (
-                                              <span>{entry.teacher}</span>
-                                            )}
-                                          </div>
-                                        </div>
-                                      </div>
-                                    ))}
-                                  </div>
-                                </div>
-                              ))}
-                              {unscheduled.length > 0 && (
-                                <div className="px-5 py-3 bg-gray-50">
-                                  <p className="text-[11px] text-gray-400">
-                                    No time set: {unscheduled.join(', ')}
-                                  </p>
-                                </div>
-                              )}
-                            </div>
-                          )}
-                        </div>
-                      );
-                    })}
-                  </div>
+                  children.map((child) => {
+                    const classes = (childClasses[String(child.id)] || []).filter((c: any) => c.isActive !== false);
+                    return (
+                      <ScheduleOfClassesCard
+                        key={child.id}
+                        title={`${child.name}${child.grade_level ? ` · ${child.grade_level}` : ''}${child.section ? ` – ${child.section}` : ''}`}
+                        loading={classesLoading}
+                        schedule={classSchedule(
+                          classes.map((c: any) => ({
+                            code: c.classCode,
+                            name: c.className,
+                            room: c.room,
+                            teacher: c.teacher === 'TBD' ? null : c.teacher,
+                            schedule: c.schedule,
+                            schoolYear: c.schoolYear,
+                          })),
+                          'student'
+                        )}
+                        emptyText="No class schedule yet."
+                        pdf={{
+                          fileName: `Schedule_${child.name.replace(/\s+/g, '_')}.pdf`,
+                          info: [['Student', child.name], ['Grade', child.grade_level || ''], ['Section', child.section || '']],
+                        }}
+                      />
+                    );
+                  })
                 )}
               </div>
             )}
+
             {activeTab === 'profile' && (
               <ProfileTab
                 parent={parent}
@@ -1698,6 +1420,7 @@ function ProfileTab({
     last_name: '',
     middle_name: '',
     suffix: '',
+    gender: '',
     phone_number: '',
     address: '',
   });
@@ -1756,6 +1479,7 @@ function ProfileTab({
       last_name: parent.last_name || '',
       middle_name: parent.middle_name || '',
       suffix: parent.suffix || '',
+      gender: parent.gender || '',
       phone_number: parent.phone_number || parent.phone || '',
       address: parent.address || '',
     });
@@ -1769,8 +1493,8 @@ function ProfileTab({
   };
 
   const handleSave = async () => {
-    if (!form.first_name.trim() || !form.last_name.trim()) {
-      setError('First name and last name are required.');
+    if (!form.first_name.trim() || !form.last_name.trim() || !form.gender || !form.phone_number.trim() || !form.address.trim()) {
+      setError('Name, gender, phone number and address are required.');
       return;
     }
     setSaving(true);
@@ -1783,7 +1507,7 @@ function ProfileTab({
       });
       const result = await res.json();
       if (!result.success) throw new Error(result.error || 'Failed to save.');
-      onSaved({ ...parent, ...form });
+      onSaved({ ...parent, ...nameCaseFields(form, NAME_FIELDS) }); // same casing the server saved
       setEditing(false);
     } catch (e: any) {
       setError(e.message || 'Something went wrong.');
@@ -1912,7 +1636,11 @@ function ProfileTab({
               />
             </div>
             <div>
-              <Label>Phone Number</Label>
+              <Label required>Gender</Label>
+              <GenderSelect value={form.gender} onChange={(gender) => setForm({ ...form, gender })} />
+            </div>
+            <div>
+              <Label required>Phone Number</Label>
               <div className="flex">
                 <span className="inline-flex items-center px-3 rounded-l-md border border-r-0 border-input bg-muted text-sm text-muted-foreground select-none">
                   +63
@@ -1933,7 +1661,7 @@ function ProfileTab({
               </div>
             </div>
             <div>
-              <Label>Address</Label>
+              <Label required>Address</Label>
               <Input
                 value={form.address}
                 onChange={(e) => setForm({ ...form, address: e.target.value })}
@@ -1966,6 +1694,7 @@ function ProfileTab({
           <div className="px-5 divide-y divide-gray-100">
             {[
               { icon: User, label: 'Full Name', value: displayName },
+              { icon: User, label: 'Gender', value: parent?.gender },
               { icon: Mail, label: 'Email', value: parent?.email },
               {
                 icon: Phone,

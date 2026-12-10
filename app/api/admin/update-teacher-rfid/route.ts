@@ -139,21 +139,14 @@ export async function POST(request: Request) {
       )
     }
 
-    // Remove password from response
-    const teacherWithoutPassword = { ...updatedTeacher }
-    if (teacherWithoutPassword.Password !== undefined) {
-      delete teacherWithoutPassword.Password
-    }
-    if (teacherWithoutPassword.password !== undefined) {
-      delete teacherWithoutPassword.password
-    }
+    // Never echo a password or the card number back
+    const { password: _password, Password: _Password, rfid: _rfid, ...teacherWithoutPassword } = updatedTeacher as any
 
     return NextResponse.json({
       success: true,
       teacher: teacherWithoutPassword,
-      message: `RFID card ${rfidCard} assigned to ${teacherNameDisplay} successfully`,
+      message: `RFID card assigned to ${teacherNameDisplay} successfully`,
       teacherName: teacherNameDisplay,
-      rfidCard: rfidCard.toUpperCase().trim(),
     }, { status: 200 })
   } catch (error: any) {
     console.error('Update teacher RFID API error:', error)

@@ -74,6 +74,7 @@ export async function GET(request: Request) {
           student_number,
           grade_level,
           section,
+          gender,
           role
         )
       `)
@@ -102,6 +103,9 @@ export async function GET(request: Request) {
         scan_time: r.scan_time,
         status: r.status || 'present',
         student_name: `${r.users.first_name} ${r.users.last_name}`,
+        first_name: r.users.first_name,
+        last_name: r.users.last_name,
+        gender: r.users.gender,
         student_number: r.users.student_number,
         grade_level: r.users.grade_level,
         section: r.users.section,

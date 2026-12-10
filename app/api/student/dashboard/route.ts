@@ -23,7 +23,7 @@ export async function POST(request: Request) {
         .eq('student_id', studentId),
       supabase
         .from('attendance_records')
-        .select('id, status, time_in, created_at')
+        .select('id, status, scan_type, scan_time, time_in, created_at')
         .eq('user_id', studentId)
         .order('created_at', { ascending: false })
         .limit(60),
@@ -125,8 +125,9 @@ export async function POST(request: Request) {
         classes,
         recentAttendance: attendanceRecords.slice(0, 7).map((r: any) => ({
           date: r.created_at,
-          timeIn: r.time_in,
-          status: r.time_in ? 'present' : 'absent',
+          scanTime: r.scan_time ?? r.time_in ?? r.created_at,
+          scanType: r.scan_type ?? null,
+          status: (r.status || 'present').toLowerCase(),
         })),
       },
     });

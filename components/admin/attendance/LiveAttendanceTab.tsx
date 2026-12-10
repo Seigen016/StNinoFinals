@@ -20,7 +20,6 @@ interface AttendanceRecord {
   section: string;
   scanTime: string;
   status: string;
-  rfidCard: string;
   studentPhoto?: string;
   role?: string;
   scanType?: 'timein' | 'timeout' | null;
@@ -413,9 +412,6 @@ export function LiveAttendanceTab() {
                           {spotlight.status}
                         </span>
                       )}
-                      <span className="text-[10px] text-gray-400 font-mono">
-                        {spotlight.rfidCard}
-                      </span>
                     </div>
                   </div>
                 </div>

@@ -58,7 +58,6 @@ export async function GET(request: Request) {
           success: false, 
           error: `Database error: ${fetchError.message}`,
           assigned: false,
-          searchedRfid: rfidNormalized
         },
         { 
           status: 200, // Return 200 instead of 500 to prevent Internal Server Error
@@ -87,8 +86,7 @@ export async function GET(request: Request) {
       return NextResponse.json({
         success: true,
         assigned: false,
-        message: `RFID ${rfidNormalized} is not assigned to any student`,
-        searchedRfid: rfidNormalized
+        message: 'This card is not assigned to any student',
       }, {
         headers: {
           'Access-Control-Allow-Origin': '*',
@@ -109,9 +107,7 @@ export async function GET(request: Request) {
         email: student.email || null,
         gradeLevel: student.grade_level || null,
         section: student.section || null,
-        rfidCard: student.rfid || null,
       },
-      searchedRfid: rfidNormalized,
       matchType: 'exact'
     }, {
       headers: {

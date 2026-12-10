@@ -14,6 +14,8 @@ import {
 import { useRouter } from 'next/navigation';
 import { DatePicker } from '@/components/ui/date-picker';
 import { useAlert } from '@/lib/use-alert';
+import { normalizeGender } from '@/lib/gender';
+import { isValidPhPhone, NAME_FIELDS, nameCaseFields } from '@/lib/person';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
 interface Teacher {
@@ -57,6 +59,7 @@ export default function TeacherAccount() {
     phone_number: '',
     address: '',
     date_of_birth: '',
+    gender: '',
   });
 
   useEffect(() => {
@@ -132,6 +135,7 @@ export default function TeacherAccount() {
       phone_number:  teacher.phone_number || teacher.phone || teacher.contact_number || '',
       address:       teacher.address     || '',
       date_of_birth: teacher.date_of_birth || '',
+      gender:        normalizeGender(teacher.gender) ?? '',
     });
     setError('');
     setEditing(true);
@@ -141,8 +145,16 @@ export default function TeacherAccount() {
 
   const handleSave = async () => {
     if (!teacher) return;
-    if (!form.first_name.trim() || !form.last_name.trim()) {
-      setError('First name and last name are required.');
+    const missing = [
+      !form.first_name.trim() && 'First Name',
+      !form.last_name.trim() && 'Last Name',
+      !form.gender && 'Gender',
+      !isValidPhPhone(form.phone_number) && 'Phone Number',
+      !form.date_of_birth && 'Date of Birth',
+      !form.address.trim() && 'Address',
+    ].filter(Boolean);
+    if (missing.length) {
+      setError(`Required: ${missing.join(', ')}`);
       return;
     }
     setSaving(true);
@@ -156,7 +168,7 @@ export default function TeacherAccount() {
       const result = await res.json();
       if (!result.success) throw new Error(result.error || 'Failed to save.');
 
-      const updated = { ...teacher, ...form };
+      const updated = { ...teacher, ...nameCaseFields(form, NAME_FIELDS) }; // same casing the server saved
       setTeacher(updated);
       localStorage.setItem('teacher', JSON.stringify(updated));
       setEditing(false);
@@ -258,7 +270,19 @@ export default function TeacherAccount() {
               <Input value={form.middle_name} onChange={(e) => setForm({ ...form, middle_name: e.target.value })} placeholder="Optional" />
             </div>
             <div>
-              <Label>Phone Number</Label>
+              <Label required>Gender</Label>
+              <Select value={form.gender} onValueChange={(v) => setForm({ ...form, gender: v })}>
+                <SelectTrigger>
+                  <SelectValue placeholder="Select gender" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="Male">Male</SelectItem>
+                  <SelectItem value="Female">Female</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            <div>
+              <Label required>Phone Number</Label>
               <div className="flex">
                 <span className="inline-flex items-center px-3 rounded-l-md border border-r-0 border-input bg-muted text-sm text-muted-foreground select-none">+63</span>
                 <Input
@@ -275,11 +299,11 @@ export default function TeacherAccount() {
               </div>
             </div>
             <div>
-              <Label>Date of Birth</Label>
+              <Label required>Date of Birth</Label>
               <DatePicker value={form.date_of_birth} onChange={(v) => setForm({ ...form, date_of_birth: v })} placeholder="Select date of birth" />
             </div>
             <div>
-              <Label>Address</Label>
+              <Label required>Address</Label>
               <Input value={form.address} onChange={(e) => setForm({ ...form, address: e.target.value })} placeholder="Street, Barangay, City" />
             </div>
             {error && <p className="text-sm text-red-600 bg-red-50 px-3 py-2 rounded-lg">{error}</p>}
@@ -298,6 +322,7 @@ export default function TeacherAccount() {
               { icon: Mail,   label: 'Email',        value: teacher.email },
               { icon: Phone,  label: 'Contact',      value: teacher.phone_number || teacher.phone || teacher.contact_number },
               { icon: MapPin, label: 'Address',      value: teacher.address },
+              { icon: User,   label: 'Gender',       value: teacher.gender },
             ].map(({ icon: Icon, label, value }) =>
               value ? (
                 <div key={label} className="flex items-start gap-3 py-3">

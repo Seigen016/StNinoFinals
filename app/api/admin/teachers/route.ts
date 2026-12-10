@@ -1,3 +1,4 @@
+import { normalizeGender } from '@/lib/gender';
 import { NAME_FIELDS, nameCaseFields } from '@/lib/person';
 import { EmailService } from '@/lib/services/email-service';
 import { getSupabaseAdmin } from '@/lib/supabaseAdmin';
@@ -59,14 +60,19 @@ export async function POST(request: Request) {
       address,
       rfid,
       password,
+      gender,
     } = body;
 
     // Validation
-    if (!first_name || !last_name || !email) {
+    if (
+      !first_name || !last_name || !email ||
+      !String(department ?? '').trim() || !String(phone_number ?? '').trim() ||
+      !date_of_birth || !String(address ?? '').trim() || !normalizeGender(gender)
+    ) {
       return NextResponse.json(
         {
           success: false,
-          error: 'First name, last name, and email are required',
+          error: 'Required: first and last name, email, department, phone number, date of birth, gender and address.',
         },
         { status: 400 }
       );
@@ -122,6 +128,7 @@ export async function POST(request: Request) {
           specialization: specialization || null,
           date_hired: date_hired || null,
           date_of_birth: date_of_birth || null,
+          gender: normalizeGender(gender),
           address: address || null,
           rfid: rfid || null,
           role: 'teacher',

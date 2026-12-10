@@ -18,7 +18,7 @@ import { useTableControls } from '@/hooks/use-table-controls';
 import { cn } from '@/lib/utils';
 import { endOfWeek, format, startOfWeek, subWeeks } from 'date-fns';
 import jsPDF from 'jspdf';
-import autoTable from 'jspdf-autotable';
+import { drawGenderTables, lastFirst } from '@/lib/gender-tables';
 import { CalendarIcon, Search } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
@@ -34,6 +34,9 @@ interface AttendanceRecord {
   student_number: string;
   grade_level: string;
   section: string;
+  first_name?: string | null;
+  last_name?: string | null;
+  gender?: string | null;
 }
 
 
@@ -115,7 +118,7 @@ export default function TeacherAttendancePage() {
       ],
       columns: ['Date', 'Time', 'Student Name', 'LRN', 'Grade Level', 'Section', 'Status'],
       colWidths: [18, 14, 36, 18, 18, 18, 14],
-      rows: tc.rows.map((r) => {
+      rows: tc.allRows.map((r) => {
         const dt = new Date(r.scan_time);
         return [
           formatDate(dt),
@@ -131,7 +134,7 @@ export default function TeacherAttendancePage() {
   };
 
   const handleExportPDF = () => {
-    if (tc.rows.length === 0) return;
+    if (tc.allRows.length === 0) return;
     const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
     const generated = formatDate(new Date());
 
@@ -147,23 +150,21 @@ export default function TeacherAttendancePage() {
     doc.text(`Period: ${formatDateRange(dateRange?.from, dateRange?.to)}${section !== 'all' ? `  |  Section: ${section}` : ''}`, 148, 32, { align: 'center' });
     doc.text(`Generated: ${generated}`, 148, 37, { align: 'center' });
 
-    const tableData = tc.rows.map((r) => {
+    // Every filtered record (not just this page), one table per gender, alphabetical by student
+    const byDate = [...tc.allRows].sort((a, b) => a.scan_time.localeCompare(b.scan_time));
+    drawGenderTables(doc, byDate, 40, (rows) => rows.map((r) => {
       const dt = new Date(r.scan_time);
       return [
-        formatDate(dt),
-        dt.toLocaleTimeString('en-PH', { hour: '2-digit', minute: '2-digit' }),
-        r.student_name,
+        lastFirst(r) || r.student_name,
         r.student_number || '—',
         r.grade_level || '—',
         r.section || '—',
+        formatDate(dt),
+        dt.toLocaleTimeString('en-PH', { hour: '2-digit', minute: '2-digit' }),
         r.status,
       ];
-    });
-
-    autoTable(doc, {
-      startY: 42,
-      head: [['Date', 'Time', 'Student Name', 'LRN', 'Grade Level', 'Section', 'Status']],
-      body: tableData,
+    }), {
+      head: [['Student Name', 'LRN', 'Grade Level', 'Section', 'Date', 'Time', 'Status']],
       theme: 'grid',
       headStyles: { fillColor: [153, 27, 27], textColor: [255, 255, 255], fontStyle: 'bold', fontSize: 8 },
       bodyStyles: { fontSize: 7 },

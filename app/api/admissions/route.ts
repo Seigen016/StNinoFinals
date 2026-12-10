@@ -1,13 +1,18 @@
 import { birthDateError, NAME_FIELDS, nameCaseFields } from '@/lib/person';
+import { GRADE_LEVELS, normalizeGradeLevel } from '@/lib/grade-levels';
+import { lrnError } from '@/lib/lrn';
+import { lrnDuplicateError } from '@/lib/admission-duplicates';
+import { normalizeGender } from '@/lib/gender';
 import { formatAddress, missingAddressFields, normalizeAddress } from '@/lib/address';
 import { Database } from '@/database.types';
-import { supabase } from '@/lib/supabaseClient';
+import { getSupabaseAdmin } from '@/lib/supabaseAdmin';
 import { NextResponse } from 'next/server';
 
 type AdmissionInsert = Database['public']['Tables']['admissions']['Insert'];
 
 // GET - Fetch all admissions with pagination
 export async function GET(request: Request) {
+  const supabase = getSupabaseAdmin(); // admin client: tags writes with the verified caller
   try {
     const { searchParams } = new URL(request.url);
     const page = parseInt(searchParams.get('page') || '1');
@@ -48,6 +53,7 @@ export async function GET(request: Request) {
 
 // POST - Create a new admission
 export async function POST(request: Request) {
+  const supabase = getSupabaseAdmin(); // admin client: tags writes with the verified caller
   try {
     const body = nameCaseFields(await request.json(), NAME_FIELDS);
 
@@ -69,6 +75,19 @@ export async function POST(request: Request) {
       );
     }
 
+    const gradeLevel = normalizeGradeLevel(body.intended_grade_level);
+    if (!gradeLevel || !GRADE_LEVELS.includes(gradeLevel)) {
+      return NextResponse.json(
+        { success: false, error: 'Please select a valid grade level' },
+        { status: 400 }
+      );
+    }
+
+    const gender = normalizeGender(body.gender);
+    if (!gender) {
+      return NextResponse.json({ success: false, error: 'Please select the applicant’s sex.' }, { status: 400 });
+    }
+
     const dobError = birthDateError(body.date_of_birth);
     if (dobError) {
       return NextResponse.json({ success: false, error: dobError }, { status: 400 });
@@ -77,12 +96,16 @@ export async function POST(request: Request) {
     // Both addresses are required, every part filled in
     const permanent = normalizeAddress(body.permanent_address);
     const current = normalizeAddress(body.current_address);
+    const guardian = normalizeAddress(body.guardian_address);
     const missingPermanent = missingAddressFields(permanent);
     const missingCurrent = missingAddressFields(current);
-    if (missingPermanent.length || missingCurrent.length) {
+    const missingGuardian = missingAddressFields(guardian);
+    if (missingPermanent.length || missingCurrent.length || missingGuardian.length || !String(body.parent_name ?? '').trim()) {
       const parts = [
         missingPermanent.length ? `Permanent Address (${missingPermanent.join(', ')})` : '',
         missingCurrent.length ? `Current Address (${missingCurrent.join(', ')})` : '',
+        missingGuardian.length ? `Guardian Address (${missingGuardian.join(', ')})` : '',
+        String(body.parent_name ?? '').trim() ? '' : 'Guardian Name',
       ].filter(Boolean);
       return NextResponse.json(
         { success: false, error: `Please complete: ${parts.join('; ')}` },
@@ -101,24 +124,34 @@ export async function POST(request: Request) {
       );
     }
 
-    if (!/^\d{12}$/.test(body.lrn || '')) {
+    const lrn = (body.lrn ?? '').trim();
+    const lrnProblem = lrnError(lrn, gradeLevel);
+    if (lrnProblem) {
       return NextResponse.json(
-        { success: false, error: 'Please enter the 12-digit LRN (Learner Reference Number).' },
+        { success: false, error: `${lrnProblem}.` },
         { status: 400 }
       );
     }
 
-    const { data: lrnOwner } = await supabase
-      .from('users')
-      .select('id')
-      .or(`student_number.eq.${body.lrn},lrn.eq.${body.lrn}`)
-      .limit(1)
-      .maybeSingle();
-    if (lrnOwner) {
-      return NextResponse.json(
-        { success: false, error: 'This LRN is already registered. Please contact the school.' },
-        { status: 409 }
-      );
+    // One LRN = one learner: checked against students AND applications that aren't rejected.
+    // The applicant's own pending application (same email) is skipped: resubmitting corrects it.
+    if (lrn) {
+      const [{ data: students }, { data: applications }] = await Promise.all([
+        supabase.from('users').select('first_name, last_name').or(`student_number.eq.${lrn},lrn.eq.${lrn}`),
+        supabase
+          .from('admissions')
+          .select('first_name, last_name, email_address')
+          .eq('lrn', lrn)
+          .neq('status', 'rejected'),
+      ]);
+      const others = [
+        ...(students ?? []),
+        ...(applications ?? []).filter((a) => (a.email_address ?? '').trim().toLowerCase() !== String(body.email_address).trim().toLowerCase()),
+      ];
+      const duplicate = lrnDuplicateError({ first_name: body.first_name, last_name: body.last_name }, others);
+      if (duplicate) {
+        return NextResponse.json({ success: false, error: duplicate }, { status: 409 });
+      }
     }
 
     const ENROLLMENT_TYPES =['new', 'returning', 'transferee', 'returnee', 'repeater'];
@@ -129,7 +162,7 @@ export async function POST(request: Request) {
     // Previous school is only meaningful for transferees/returnees
     if (
       (enrollmentType === 'transferee' || enrollmentType === 'returnee') &&
-      !body.previous_school
+      !String(body.previous_school ?? '').trim()
     ) {
       return NextResponse.json(
         {
@@ -176,11 +209,13 @@ export async function POST(request: Request) {
       last_name: body.last_name,
       middle_name: body.middle_name || null,
       date_of_birth: body.date_of_birth,
+      gender,
       suffix: body.suffix || null,
       // address keeps the composed permanent address for existing readers
       address: formatAddress(permanent),
       address_type: 'permanent',
       current_address: formatAddress(current),
+      guardian_address: formatAddress(guardian),
       permanent_street: permanent.street,
       permanent_barangay: permanent.barangay,
       permanent_city: permanent.city,
@@ -189,14 +224,14 @@ export async function POST(request: Request) {
       current_barangay: current.barangay,
       current_city: current.city,
       current_province: current.province,
-      lrn: body.lrn || null,
+      lrn: lrn || null,
       parent_name: body.parent_name,
       parent_email: body.parent_email || null,
       email_address: body.email_address,
       phone_number: body.phone_number,
       guardian_phone: body.guardian_phone || body.phone_number,
-      intended_grade_level: body.intended_grade_level,
-      previous_school: body.previous_school || null,
+      intended_grade_level: gradeLevel,
+      previous_school: String(body.previous_school ?? '').trim() || null,
       enrollment_type: enrollmentType,
       school_year: body.school_year || null,
       additional_message: body.additional_message || null,
@@ -263,6 +298,7 @@ export async function POST(request: Request) {
 
 // PATCH - Update admission status
 export async function PATCH(request: Request) {
+  const supabase = getSupabaseAdmin(); // admin client: tags writes with the verified caller
   try {
     const body = await request.json();
     const { id, status } = body;
